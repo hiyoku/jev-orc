@@ -106,12 +106,17 @@ test('a writing task goes to general, a read-only one to explore', () => {
   expect(routed(decide(answers(MECHANICAL, 0), cfg())).profile).toBe('explore')
 })
 
-test('the run skill\'s planner and reviewer never get edit tools; the reviewer keeps shell', () => {
+test('the run skill\'s planner and reviewer never get edit tools; implementer and reviewer always get what they need', () => {
   const writes = answers(MECHANICAL, 0, { edits_files: 0.9, runs_shell: 0.9 })
   for (const description of ['01 planner: slugify', '04 reviewer: total']) {
     const d = decide(writes, cfg(), description)
     expect([d.profile, d.toolGroups]).toEqual(['explore', ['read', 'shell']])
   }
+  const noShell = answers(MECHANICAL, 0, { runs_shell: 0.2 })
+  expect(decide(noShell, cfg(), '01 reviewer: readme').toolGroups).toEqual(['read', 'shell'])
+  expect(decide(noShell, cfg(), '01 planner: readme').toolGroups).toEqual(['read'])
+  const implementer = decide(noShell, cfg(), '01 implementer: readme')
+  expect([implementer.profile, implementer.toolGroups]).toEqual(['general', ['read', 'edit', 'shell']])
   for (const description of ['01 implementer: slugify', '02 review the planner: totals', '']) {
     expect(decide(writes, cfg(), description).toolGroups).toEqual(['read', 'edit', 'shell'])
   }

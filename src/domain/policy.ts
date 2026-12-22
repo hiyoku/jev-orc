@@ -37,6 +37,8 @@ const GROUP_QUESTIONS = [
 // Matched without the marker: the hook and the log both hold the description after removing it.
 const NO_EDIT_ROLE = /^\d+\s+(planner|reviewer):/i
 export const mayEdit = (description: string) => !NO_EDIT_ROLE.test(description)
+// The groups a role cannot work without: the implementer edits and verifies, the reviewer reads the diff and runs the tests.
+const ALWAYS: Partial<Record<ToolGroup, RegExp>> = { edit: /^\d+\s+implementer:/i, shell: /^\d+\s+(implementer|reviewer):/i }
 
 export function decide(answers: JevAnswers, config: Config, description = ''): Decision {
   const toolGroups = groupsOf(answers, description)
@@ -61,6 +63,7 @@ export function decide(answers: JevAnswers, config: Config, description = ''): D
 
 function groupsOf(answers: JevAnswers, description: string): ToolGroup[] {
   const groups = GROUP_QUESTIONS.filter(([question, group]) => {
+    if (ALWAYS[group]?.test(description)) return true
     return answers[question].noul >= GROUP_THRESHOLDS[group] && (group !== 'edit' || mayEdit(description))
   }).map(([, group]) => group)
   return ['read', ...groups]
