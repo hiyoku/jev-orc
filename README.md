@@ -52,10 +52,10 @@ Read the generated `prompt.md` and the activity files before running, the accept
    - the **reviewer** reads the real diff, runs the tests, and checks each acceptance criterion and ADR. It never edits.
 3. If the reviewer asks for changes, a new implementer fixes the findings and the review runs again, up to 3 rounds in all. After the third, the activity fails: its diff stays in the tree, uncommitted, and you see the open findings.
 4. If a requirement contradicts another or an ADR, or a decision is yours, the activity stops and asks you.
-5. What depends on a failed or blocked activity is skipped; the rest goes on. The full test suite runs at the end of each wave.
-6. At the end you get a report per activity (approved, failed, blocked or skipped) with the rounds used, the tests run and the open findings. Commits happen only after the approval, and only when the plan or you ask.
+5. What depends on a failed or blocked activity is skipped; the rest goes on. The full test suite runs before the first wave, to know what already failed, and at the end of each one.
+6. At the end you get a report per activity (approved, failed, blocked or skipped) with the rounds used, the tests run and the open findings. Commits happen only after the approval, and only when the plan or you ask. An activity that touched a file you had already changed, or one a failed activity also changed, is left uncommitted and you are told.
 
-Activities that only change git (branch, push, PR) or only report skip the cycle. Plans written before 0.4.1 still run: their task files already are the briefings, so the planner is skipped.
+Activities that only change git (branch, push, PR) or only report skip the cycle. Plans written before 0.4.1 still run: their task files already are the briefings, so the planner is skipped, and the full suite runs only after the last wave that edits files.
 
 ```
 /jev-orchestrator:run 001

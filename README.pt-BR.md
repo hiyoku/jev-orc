@@ -52,10 +52,10 @@ Leia o `prompt.md` e as atividades geradas antes de rodar, sobretudo os critéri
    - o **revisor** lê o diff real, roda os testes e confere cada critério de aceite e cada ADR. Ele nunca edita.
 3. Se o revisor pede mudanças, um novo implementador corrige os achados e a revisão roda de novo, até 3 rodadas no total. Depois da terceira, a atividade falha: o diff fica na árvore, sem commit, e você vê os achados pendentes.
 4. Se um requisito contradiz outro ou uma ADR, ou se uma decisão é sua, a atividade para e pergunta a você.
-5. O que depende de uma atividade que falhou ou parou é pulado; o resto continua. A suíte completa de testes roda no fim de cada onda.
-6. No fim você recebe um relatório por atividade (aprovada, falhou, bloqueada ou pulada) com as rodadas usadas, os testes rodados e os achados pendentes. Commits só acontecem depois da aprovação, e só quando o plano ou você pedir.
+5. O que depende de uma atividade que falhou ou parou é pulado; o resto continua. A suíte completa de testes roda antes da primeira onda, para saber o que já falhava, e no fim de cada uma.
+6. No fim você recebe um relatório por atividade (aprovada, falhou, bloqueada ou pulada) com as rodadas usadas, os testes rodados e os achados pendentes. Commits só acontecem depois da aprovação, e só quando o plano ou você pedir. Uma atividade que mexeu em um arquivo que você já tinha alterado, ou que uma atividade que falhou também alterou, fica sem commit e você é avisado.
 
-Atividades só de git (branch, push, PR) ou só de relatório não passam pelo ciclo. Planos escritos antes da 0.4.1 continuam rodando: os arquivos de tarefa já são os briefings, então o planejador é pulado.
+Atividades só de git (branch, push, PR) ou só de relatório não passam pelo ciclo. Planos escritos antes da 0.4.1 continuam rodando: os arquivos de tarefa já são os briefings, então o planejador é pulado, e a suíte completa só roda depois da última onda que edita arquivos.
 
 ```
 /jev-orchestrator:run 001

@@ -28,23 +28,37 @@ What each numbered file goes through:
 - `subagent_type: general-purpose`, **no `model` and no `effort`**: JEV picks them.
 - `description`: `[jev] NN <role>: <activity>`, role being planner, implementer or reviewer (the
   prefix routes it in explicit mode too).
-- `prompt`, in this order: the role text, whole; the input section 3 names; "Context": the
-  repository's absolute path, the Goal in one line, and only the Constraints that apply.
+- `prompt`, in this order: the role text, whole (none outside the cycle); the input section 3
+  names, or the file, whole; "Inputs", what its dependencies delivered (only an Implementer with a
+  Planner's briefing goes without); "Context": the repository's absolute path, the Goal in one
+  line, and only the Constraints that apply.
 - Keep it under 4000 characters: JEV does not see the middle of a longer one. Trim Context first,
   never the role, the activity or the briefing.
 - At most 8 agents alive at once, over all activities: the routing falls back past that.
 
 ## 3. The cycle
 
-Before each wave, note the base (`git rev-parse HEAD`) and what is already changed
-(`git status --porcelain`). The activities of a wave run in parallel, each at its own pace.
+Before the first wave, note what is already changed (`git status --porcelain`), and run the full
+test suite once: its failures are the "Known failures".
 
-1. **Planner.** Input: the activity file, whole, and what its dependencies delivered.
+A **snapshot** is the id this prints. It holds the whole tree, uncommitted and untracked files
+included, and changes neither the tree nor the index:
+
+```bash
+i=$(mktemp -u) && cp "$(git rev-parse --git-path index)" "$i" && GIT_INDEX_FILE=$i git add -A && GIT_INDEX_FILE=$i git write-tree; rm -f "$i"
+```
+
+The activities of a wave run in parallel, each at its own pace:
+
+1. **Planner.** Input: the activity file, whole.
 2. **Implementers.** One per briefing, copied word for word; dependent briefings in sequence, the
-   others in parallel. Hold a briefing whose file another running activity is changing.
-3. **Reviewer**, once every implementer is done. Input: the activity file, the base, the files of
-   the briefings, "Other changes" (what was already changed, and the other activities' files) and,
-   from the second round on, "Previous findings". Never pass the implementers' reports.
+   others in parallel. Hold a briefing whose file another running activity is changing. Right
+   before the activity's first one, take its `<base>` snapshot, kept for all its rounds.
+3. **Reviewer**, once every implementer is done. Take the `<now>` snapshot. Input: the activity
+   file, `<base>`, `<now>`, the files of its briefings, the "Known failures" and, from the second
+   round on, "Previous findings". Never pass the implementers' reports. A file in
+   `git diff --name-only <base> <now>` that no activity's briefing or finding names goes in as
+   "Unexplained files".
 4. **Verdict.**
    - `APPROVED`: the activity is done.
    - `CHANGES_REQUESTED`: spawn a new Implementer with the original briefing and the findings
@@ -60,10 +74,15 @@ usable reply is spawned again once; the second time, the activity fails.
 
 ## 4. End of the wave
 
-1. Run the full test suite once. A failure that was not there at the base is a finding for the
-   activity that caused it, which goes back to step 4 with the rounds it has left.
+1. Run the full test suite once. A failure that is not a known one is a finding for the activity
+   that caused it, which goes back to section 3, step 4, with the rounds it has left.
+   Older plans may break the suite between tasks: run it only after their last wave that edits
+   files, and a new failure there stops the plan.
 2. Commit each approved activity, only when the plan or the user asks, with explicit paths:
    `git add <paths> && git commit -m "<message>" -- <paths>`, never `git add -A` or `.`.
+   That commits whole files. When one was already changed before the first wave, or was also
+   changed by a failed or blocked activity, leave the activity uncommitted and tell the user.
+   Approved activities that share a file go in one commit.
 
 ## 5. Report
 
