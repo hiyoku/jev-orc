@@ -49,7 +49,7 @@ Read the generated `prompt.md` and the activity files before running, the accept
 2. Each activity of a wave goes through three roles, all of them subagents routed by JEV (no model or effort is set by hand):
    - the **planner** reads the code and the ADRs, and writes the briefings;
    - one **implementer** per briefing makes the change and runs its verification;
-   - the **reviewer** reads the real diff, runs the tests, and checks each acceptance criterion and ADR. It is told not to edit, not prevented: it has a shell, and a routing fallback gives it every tool.
+   - the **reviewer** reads the real diff, runs the tests, and checks each acceptance criterion and ADR. It is told not to edit, not prevented: it gets no edit tools, but its shell can still write files.
 3. If the reviewer asks for changes, a new implementer fixes the findings and the review runs again, up to 3 rounds in all. After the third, the activity fails: its diff stays in the tree, uncommitted, and you see the open findings.
 4. If a requirement contradicts another or an ADR, or a decision is yours, the activity stops and asks you.
 5. What depends on a failed or blocked activity is skipped; the rest goes on. The full test suite runs before the first wave, to know what already failed, and at the end of each one.

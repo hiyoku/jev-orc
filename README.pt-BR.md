@@ -49,7 +49,7 @@ Leia o `prompt.md` e as atividades geradas antes de rodar, sobretudo os critéri
 2. Cada atividade de uma onda passa por três papéis, todos subagentes roteados pelo JEV (nenhum modelo ou effort é definido à mão):
    - o **planejador** lê o código e as ADRs e escreve os briefings;
    - um **implementador** por briefing faz a mudança e roda a verificação;
-   - o **revisor** lê o diff real, roda os testes e confere cada critério de aceite e cada ADR. Ele é instruído a não editar, não impedido: tem shell, e um fallback do roteamento lhe dá todas as ferramentas.
+   - o **revisor** lê o diff real, roda os testes e confere cada critério de aceite e cada ADR. Ele é instruído a não editar, não impedido: não recebe ferramentas de edição, mas o shell ainda consegue escrever arquivos.
 3. Se o revisor pede mudanças, um novo implementador corrige os achados e a revisão roda de novo, até 3 rodadas no total. Depois da terceira, a atividade falha: o diff fica na árvore, sem commit, e você vê os achados pendentes.
 4. Se um requisito contradiz outro ou uma ADR, ou se uma decisão é sua, a atividade para e pergunta a você.
 5. O que depende de uma atividade que falhou ou parou é pulado; o resto continua. A suíte completa de testes roda antes da primeira onda, para saber o que já falhava, e no fim de cada uma.
