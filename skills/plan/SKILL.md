@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Turns a request into docs/dev/NNN_<ShortDescription>/ with a prompt.md (full prompt, task map, dependencies, parallel waves) and one numbered file per task, cut small enough for cheaper models. Writes only; /jev-orchestrator:run executes it. Use when the user calls /jev-orchestrator:plan or asks to "plan this into tasks".
+description: Turns a request into docs/dev/NNN_<ShortDescription>/ with a prompt.md (full prompt, activity map, dependencies, parallel waves) and one numbered file per activity, each a verifiable delivery with acceptance criteria and the ADRs that apply. Writes only; /jev-orchestrator:run executes it. Use when the user calls /jev-orchestrator:plan or asks to "plan this into activities" or "into tasks".
 argument-hint: <request>
 ---
 
@@ -8,24 +8,30 @@ argument-hint: <request>
 
 Request: $ARGUMENTS
 
-You only write files. Nothing is executed here, and no task names a model or an effort:
-JEV picks those when /jev-orchestrator:run spawns each task, reading only the task text.
-Your job is the cut: every task must read as mechanical (haiku), with every input in the
-text, so the agent executes without deciding or researching.
+You only write files. Nothing is executed here, and no activity names a model or an effort: JEV
+picks those when /jev-orchestrator:run spawns each agent. Your job is the cut and the criteria.
+An activity says **what** must be true and **why**; the exact code is decided later, by the Planner
+that run spawns, against the code as it is by then.
 
-Write the files in the user's language.
+Write the files in the user's language, but keep the templates' headings and fields in English:
+run reads them.
 
 ## 1. Understand
 
 Read the code the request touches before cutting. A trivial request (one line, one question)
 needs no plan: say so and stop.
 
+Look for ADRs in `docs/adr`, `docs/adrs`, `docs/decisions`, `doc/adr`, or where CLAUDE.md or the
+README says they are. Read the ones the request may touch.
+
+Ask the user now about a decision only they can make: left open, it blocks the run.
+
 ## 2. Folder
 
 `docs/dev/NNN_<ShortDescriptionInPascalCase>/`, where NNN is the highest numeric prefix in
 `docs/dev/` plus 1, zero-padded to 3 digits (001 when there is none). Entries without a
 numeric prefix (`cost-analysis.md`, `known-limits.md`) are ignored.
-`docs/dev/` is ignored by git: the plan is local and never committed.
+Keep `docs/dev/` out of git: the plan is local and never committed.
 
 ## 3. prompt.md
 
@@ -37,92 +43,76 @@ conversation can run it:
 
 ## Goal
 ## Context        <!-- stack, files involved, current behavior -->
-## Constraints    <!-- what must not change, project rules, known environment breakage + the verify command that works (e.g. `tsc -p .` fails, bare `tsc` emits stray .js: use `tsc --noEmit`) -->
+## Constraints    <!-- what must not change, project rules, the full test suite command, known environment breakage + the command that works (e.g. `tsc -p .` fails: use `tsc --noEmit`), whether run commits -->
 ## Done when      <!-- verifiable criteria, how to check -->
 
-## Tasks
-| # | Task | Nature | Size (files/lines) | File | Depends on |
-|---|------|--------|--------------------|------|------------|
-| 01 | ... | reads / edits files / changes git | 1 / ~20 | 01_<name>.md | - |
+## Activities
+| # | Activity | Nature | Files or areas | File | Depends on |
+|---|----------|--------|----------------|------|------------|
+| 01 | ... | edits files / changes git / report only | src/export | 01_<name>.md | - |
 
 ## Execution
 - Wave 1: 01, 03   <!-- run in parallel -->
 - Wave 2: 02       <!-- after 01 -->
 ```
 
-## 4. Task size (golden rule: it must fit haiku)
+## 4. The cut
 
-One task = one verifiable change, in 1 to 3 files at most, described down to signature or
-line level. JEV scores a task mechanical only when "the exact change is already stated".
-Split when any holds:
-- more than 3 files, or more than ~60 diff lines expected;
-- more than one verifiable behavior;
-- the body says "refactor", "improve", "investigate", "understand how X works", or leaves a
-  design choice open.
+One activity = one delivery that can be verified on its own, with its implementation, callers,
+tests and docs together. Never make types, logic, tests or callers separate activities.
 
-Understanding or a design decision becomes its own **report-only** task, or you decide it
-now and write the decision into the task. Never leave it inside an editing task.
+Each activity costs at least three agents, so prefer few. Split only when:
+- the parts deliver value, and can be approved or rejected, independently;
+- one part must be approved before the other can be planned;
+- the file would pass 1600 characters.
 
-Cut by layer, each its own task: types/constants, pure logic, tests, callers, docs, opening
-the PR. Keep a test with its logic only when the test fits in ~20 lines.
+Git steps (branch, push, PR) and pure research are activities of their own, of nature
+`changes git` and `report only`: run executes them without the review cycle.
 
-## 5. Task content
+## 5. Activity content
 
-One file per task, `NN_<name>.md`. The agent sees only this file, a short context the runner cuts from prompt.md, and what its
-dependencies delivered, so everything it needs is in the file:
-- exact paths; exact code or signatures to write, not descriptions of them;
-- names, values and constants already decided;
-- the exact verification command and its expected output;
-- what must not be touched;
-- the exact commit command with the explicit path list (never `git add -A` or `.`), when the
-  task commits;
-- what it expects from earlier tasks, under **Inputs**.
-
-Rules learned from real runs:
-- **State the nature first.** Say on the first lines whether the task reads only, creates,
-  edits or deletes files, or changes git state (branch, commit, push), with the exact file
-  list. JEV routes on the text: a git or edit task that does not say so gets a read-only
-  profile and fails.
-- **Skills, web and MCP are out of reach for the agent.** Isolate any step needing a skill,
-  web search or MCP tool in a **report-only** task (the runner does it), or embed the data
-  needed in the task text. Never make an editing task depend on one.
-- **Subagents cannot write report files.** Research and report tasks return the result in
-  the final text; the dependent task lists it under Inputs (run passes on what the
-  dependencies delivered). Do not point tasks at a report file.
-- **Shared tree.** Tasks in one wave never touch the same file, and each commits only its
-  own explicit paths.
-
-Template:
+One file per activity, `NN_<name>.md`, at most 1600 characters: it shares a 4000-character prompt
+with the role text. Its agents see only this file, a short context cut from prompt.md and what its
+dependencies delivered.
 
 ```markdown
 depends_on: [..]
 # NN <title>
-**Nature:** reads only | edits files | changes git
-**Files:** closed list, one path per line (create / edit / delete)
-## Inputs          <!-- what it receives from earlier tasks, or "none" -->
-## Steps           <!-- numbered, mechanical -->
-## Exact code/text <!-- the snippets to write -->
-## Verification    <!-- command + expected output -->
-## Do not          <!-- files and behaviors off-limits -->
-## Commit          <!-- exact command with explicit paths, or "no commit" -->
-## Done when
+**Nature:** edits files
+## Goal                 <!-- what changes, and why -->
+## Requirements
+## Files or areas       <!-- likely ones; the Planner closes the list -->
+## Acceptance criteria  <!-- numbered; each one checkable by a command or by reading the code -->
+## ADRs                 <!-- path: its rule in one line; only those that apply, or "none" -->
+## Tests                <!-- commands that check this activity alone -->
+## Out of scope
+## Commit               <!-- message, or "no commit" -->
 ```
+
+`changes git` and `report only` replace Requirements, Acceptance criteria and Tests with
+`## Steps` (exact commands) and `## Verification` (command + expected output).
+
+- **Criteria decide the approval.** "Works well" is not one; "`export --json` prints valid JSON" is.
+- **Skills, web and MCP are out of reach for the agents.** Put a step that needs one in a
+  `report only` activity (run does it itself), or write the data it would return into the activity.
+- **Agents cannot write report files.** A `report only` activity returns its result in the final
+  text, and run passes it to the activities that depend on it.
 
 ## 6. Waves
 
-A task goes in the first wave after all its dependencies. Maximize parallelism among small
-tasks on disjoint files; report-only tasks come first. Tasks that touch the same file never
-share a wave: add a dependency between them.
+An activity goes in the first wave after all its dependencies. Two that may touch the same file
+never share a wave: add a dependency between them.
 
 ## 7. Check the plan, then close
 
 Before closing, confirm each point and fix the plan when one fails:
-- [ ] no task breaks section 4 (size, behaviors, forbidden words);
-- [ ] every task has Nature, Files, Verification and a commit line;
-- [ ] none needs a skill, web or MCP without a prior report-only task;
-- [ ] dependencies have no cycle, and each Input names its source task;
-- [ ] no two tasks of one wave share a file;
-- [ ] prompt.md Constraints lists the known environment breakage and the working verify command.
+- [ ] every activity is one delivery with its tests (section 4) and fits 1600 characters;
+- [ ] every one that edits files has numbered, checkable criteria, test commands, ADRs (or "none")
+      and a Commit line;
+- [ ] none contradicts an ADR, or leaves open a decision that is the user's;
+- [ ] none needs a skill, web or MCP without a prior `report only` activity;
+- [ ] dependencies have no cycle, and no two activities of one wave may touch the same file;
+- [ ] prompt.md Constraints has the full test suite command and the known environment breakage.
 
-Tell the user the folder, the task table (Nature and estimated size per task) and the waves,
-and that `/jev-orchestrator:run NNN` executes it.
+Tell the user the folder, the activity table and the waves, and that
+`/jev-orchestrator:run NNN` executes it.
