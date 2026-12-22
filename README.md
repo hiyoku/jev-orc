@@ -213,7 +213,7 @@ calibrated yet; recalibration will be done with log data (user's decision).
 
 Off by default (`mainEffort=false`). The routing above applies to subagents only; your own prompts
 run on the session model with your effort. When on (and `mode=auto`), each typed prompt goes to
-JEV first and its effort becomes the one JEV picked (deliberation), capped by `maxEffort`. JEV also reads the agent's last reply, so a short follow-up ("yes", "explain more") is judged by what it picks up. The model never changes: switching it mid-conversation would throw away the
+JEV first and its effort becomes the one JEV picked (deliberation), capped by `maxEffort`. As for the subagents, that is the median of the chances JEV gives each level, not their average. JEV also reads the agent's last reply, so a short follow-up ("yes", "explain more") is judged by what it picks up. The model never changes: switching it mid-conversation would throw away the
 prompt cache. It costs one JEV call, and up to 8 s of wait, before each prompt. The
 status line shows `prompt·<effort>` and the log an entry with `"outcome":"main"`; without JEV the
 prompt keeps your effort.

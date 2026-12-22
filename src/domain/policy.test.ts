@@ -123,8 +123,16 @@ test('deliberation has one level per effort', () => {
   expect(questions.deliberation.criteria).toHaveLength(EFFORTS.length)
 })
 
-test('the effort is the nearest deliberation level', () => {
-  const split = (score: number) => ({ ...answers(LOCALIZED, 0), deliberation: { score, confidence: 0.5, probabilities: [0, 0, 0.5, 0.5, 0] } })
-  expect(desiredEffort(split(2.4))).toBe('high')
-  expect(desiredEffort(split(2.6))).toBe('xhigh')
+test('the effort is the median deliberation level, not the rounded average', () => {
+  const split = (probabilities: number[]) => {
+    const score = probabilities.reduce((sum, p, level) => sum + p * level, 0)
+    return desiredEffort({ ...answers(LOCALIZED, 0), deliberation: { score, confidence: 0.5, probabilities } })
+  }
+  // average 1.67 rounds to high, the level between the two peaks
+  expect(split([0.52, 0.02, 0.02, 0.15, 0.29])).toBe('low')
+  // average 2.10 rounds to high too
+  expect(split([0.28, 0.06, 0.1, 0.4, 0.16])).toBe('xhigh')
+  expect(split([0.1, 0.45, 0.35, 0.1, 0])).toBe('medium')
+  // rounded chances may not add up to 1
+  expect(split([0, 0, 0, 0, 0.98])).toBe('max')
 })

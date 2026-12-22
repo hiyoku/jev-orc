@@ -44,12 +44,13 @@ export function decide(answers: JevAnswers, config: Config, description = ''): D
   // A writing task never goes to explore.
   const profile: Profile = writes ? 'general' : 'explore'
   const model = projectModel(desiredTier(answers), config)
-  const effort = projectEffort(desiredEffort(answers), config.efforts)
+  const wanted = desiredEffort(answers)
+  const effort = projectEffort(wanted, config.efforts)
   const [mechanical, , , open] = answers.complexity.probabilities
   const reasons = [
     `profile ${profile}: ${writes ? 'writes' : 'read-only'}`,
     `model ${model}: complexity p0 ${mechanical.toFixed(2)}, p3 ${open.toFixed(2)}`,
-    `effort ${effort}: deliberation ${answers.deliberation.score.toFixed(2)}`,
+    `effort ${effort}: median deliberation ${wanted}`,
   ]
 
   const verifier = verifierFor(model, answers, config)
@@ -85,9 +86,12 @@ function verifierFor(primary: Model, { complexity }: JevAnswers, config: Config)
   return MODELS.slice(0, MODELS.indexOf(config.maxModel) + 1).filter((model) => model !== primary).pop()
 }
 
-// The nearest deliberation level is the effort: level 0 is low, level 4 is max.
-export function desiredEffort({ deliberation }: JevAnswers): Effort {
-  return EFFORTS[Math.min(Math.max(Math.round(deliberation.score), 0), EFFORTS.length - 1)]
+// The median deliberation level, where the chances add up to half: level 0 is low, level 4 is max.
+// The average score can land between two peaks, on a level JEV finds unlikely.
+export function desiredEffort({ deliberation: { probabilities } }: JevAnswers): Effort {
+  const half = probabilities.reduce((sum, p) => sum + p, 0) / 2
+  let sum = 0
+  return EFFORTS[probabilities.findIndex((p) => (sum += p) >= half)]
 }
 
 // Highest allowed effort not above the request; if the request is below all, the lowest allowed.
