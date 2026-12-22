@@ -100,6 +100,9 @@ log, the status line, toasts, or error messages. With no key at all, every route
 `typesafeApiKey` and set **JEV endpoint** (`jevEndpoint`) to `https://openrouter.ai/api/v1/systemone`.
 The endpoint must be https, since the key goes with every call.
 
+The JEV version is pinned, so a new release does not change the routing on its own: `jev-1.14.0`, or
+`typesafe/jev-1.14` when the endpoint is OpenRouter's.
+
 ## Modes
 
 | `mode` | Behavior |

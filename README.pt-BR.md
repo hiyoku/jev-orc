@@ -101,6 +101,9 @@ OpenRouter em `typesafeApiKey` e defina **JEV endpoint** (`jevEndpoint`) como
 `https://openrouter.ai/api/v1/systemone`. O endpoint precisa ser https, porque a chave vai junto em
 toda chamada.
 
+A versão do JEV é fixa, para uma versão nova não mudar o roteamento sozinha: `jev-1.14.0`, ou
+`typesafe/jev-1.14` quando o endpoint é o do OpenRouter.
+
 ## Modos
 
 | `mode` | Comportamento |

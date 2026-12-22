@@ -57,18 +57,18 @@ test('success: posts body and bearer header, returns answers', async () => {
   expect(calls[0].init?.method).toBe('POST')
   expect(calls[0].init?.headers?.Authorization).toBe(`Bearer ${KEY}`)
   const body = JSON.parse(calls[0].init?.body ?? '')
-  expect(body.model).toBe('jev-latest')
+  expect(body.model).toBe('jev-1.14.0')
   expect(body.state).toEqual(task)
   expect(Object.keys(body.questions).length).toBe(7)
 })
 
-test('OpenRouter: the configured endpoint gets the same body and the option key', async () => {
+test('OpenRouter: the configured endpoint gets its own model ID and the option key', async () => {
   const cfg = loadConfig({ jevEndpoint: 'https://openrouter.ai/api/v1/systemone', typesafeApiKey: 'fake-openrouter-key' }).config
   const { run, calls } = setup({}, () => ({ status: 200, text: JSON.stringify(good) }), cfg)
   expect((await run()).ok).toEqual({ answers: parsed, model: 'jev-1.14.0' })
   expect(calls[0].url).toBe('https://openrouter.ai/api/v1/systemone')
   expect(calls[0].init?.headers?.Authorization).toBe('Bearer fake-openrouter-key')
-  expect(JSON.parse(calls[0].init?.body ?? '').model).toBe('jev-latest')
+  expect(JSON.parse(calls[0].init?.body ?? '').model).toBe('typesafe/jev-1.14')
 })
 
 test('JEV_API_KEY works as fallback', async () => {
