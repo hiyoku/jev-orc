@@ -553,6 +553,19 @@ test('a session enters the history only once a routed agent completes', async ($
   expect(w.store.get(HISTORY_KEY)).toHaveLength(1)
 })
 
+test('a resumed session adds to its history entry instead of replacing it', async ($, on) => {
+  const w = await world($, on)
+  // A resume keeps the session's id, but the savings in $.state start again from zero.
+  w.store.set(HISTORY_KEY, [{ session: 'session-1', at: 0, tokens: 1000, cost: 1, estimated: 2, parent: 'opus' }])
+  await callAgent($, agent('r1'))
+  await $.turn.complete({ ...done, agentId: 'a-r1', usage: { ...usage, model: 'claude-haiku-5-5' } })
+  const history = w.store.get(HISTORY_KEY) as HistoryEntry[]
+  expect(history).toHaveLength(1)
+  expect(history[0].tokens).toBe(43_000)
+  expect(history[0].cost).toBeGreaterThan(1)
+  expect(history[0].estimated).toBeGreaterThan(2)
+})
+
 test('a turn without a routed agent changes nothing', async ($, on) => {
   const w = await world($, on)
   await $.turn.complete({ ...done, agentId: 'stranger', usage: { ...usage, model: 'claude-haiku-5-5' } })
