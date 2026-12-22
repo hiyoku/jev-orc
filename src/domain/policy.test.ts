@@ -106,6 +106,17 @@ test('a writing task goes to general, a read-only one to explore', () => {
   expect(routed(decide(answers(MECHANICAL, 0), cfg())).profile).toBe('explore')
 })
 
+test('the run skill\'s planner and reviewer never get edit tools; the reviewer keeps shell', () => {
+  const writes = answers(MECHANICAL, 0, { edits_files: 0.9, runs_shell: 0.9 })
+  for (const description of ['01 planner: slugify', '04 reviewer: total']) {
+    const d = decide(writes, cfg(), description)
+    expect([d.profile, d.toolGroups]).toEqual(['explore', ['read', 'shell']])
+  }
+  for (const description of ['01 implementer: slugify', '02 review the planner: totals', '']) {
+    expect(decide(writes, cfg(), description).toolGroups).toEqual(['read', 'edit', 'shell'])
+  }
+})
+
 // --- deliberation ---
 
 test('deliberation has one level per effort', () => {

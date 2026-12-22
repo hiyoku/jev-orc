@@ -1,5 +1,5 @@
 import { update, type AgentSpawnResult, type EngineInterface, type On } from 'claude-code'
-import { FALLBACK_PROFILE, PROFILE_MATCHER, profileFor } from '../agents/profiles'
+import { fallbackProfileFor, PROFILE_MATCHER, profileFor } from '../agents/profiles'
 import { hintFor, intercepts, swapsProfile, type Offered } from '../agents/scope'
 import { EFFORTS, HOOK_BUDGET_MS, JEV_TIMEOUT_MS, MAX_AGENTS, PARALLELISM, PRICES, type Config, type Effort, type LogLevel, type Model } from '../config'
 import { decide, desiredEffort, projectEffort } from '../domain/policy'
@@ -183,10 +183,10 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     return next(e)
   })
 
-  const fallback = (reason: string): Routed => ({
+  const fallback = (reason: string, description: string): Routed => ({
     model: config.fallback.model,
     effort: config.fallback.effort,
-    profile: FALLBACK_PROFILE,
+    profile: fallbackProfileFor(description),
     reasons: [reason],
   })
 
@@ -224,7 +224,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       } finally {
         limiter.release()
       }
-      const decision = decide(answers, config)
+      const decision = decide(answers, config, description)
       routed = { model: decision.models[0], verifier: decision.models[1], effort: decision.effort, profile: profileFor(decision), reasons: decision.reasons }
     } catch (err) {
       if (err instanceof JevError && err.kind === 'missing_key' && !warnedMissingKey) {
@@ -233,7 +233,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       }
       if (err instanceof JevError) error = err.kind
       fellBack = true
-      routed = fallback(error ?? (err instanceof Error ? err.message : String(err)))
+      routed = fallback(error ?? (err instanceof Error ? err.message : String(err)), description)
     }
 
     const models =routed.verifier ? [routed.model, routed.verifier] : [routed.model]

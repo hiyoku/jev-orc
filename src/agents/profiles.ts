@@ -1,5 +1,5 @@
 import type { AgentSpec } from 'claude-code'
-import type { Decision } from '../domain/policy'
+import { mayEdit, type Decision } from '../domain/policy'
 import { GROUP_PATTERNS } from '../tools/catalog'
 import { TOOL_GROUPS, type ToolGroup } from '../tools/groups'
 
@@ -30,6 +30,10 @@ export function buildProfiles(): AgentSpec[] {
 }
 
 export const profileFor = (decision: Decision): string => `${PLUGIN}:${nameOf(decision.toolGroups)}`
+
+// Every group, minus edit for a role that must not edit.
+export const fallbackProfileFor = (description: string): string =>
+  mayEdit(description) ? FALLBACK_PROFILE : `${PLUGIN}:${nameOf(TOOL_GROUPS.filter((group) => group !== 'edit'))}`
 
 function combinations(): ToolGroup[][] {
   return OPTIONAL_GROUPS.reduce<ToolGroup[][]>(

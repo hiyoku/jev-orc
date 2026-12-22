@@ -33,8 +33,13 @@ const GROUP_QUESTIONS = [
   ['browser', 'browser'],
 ] as const
 
-export function decide(answers: JevAnswers, config: Config): Decision {
-  const toolGroups = groupsOf(answers)
+// The run skill's roles that must not edit, whatever JEV says: `[jev] NN planner: ...`, `[jev] NN reviewer: ...`.
+// Matched without the marker: the hook and the log both hold the description after removing it.
+const NO_EDIT_ROLE = /^\d+\s+(planner|reviewer):/i
+export const mayEdit = (description: string) => !NO_EDIT_ROLE.test(description)
+
+export function decide(answers: JevAnswers, config: Config, description = ''): Decision {
+  const toolGroups = groupsOf(answers, description)
   const writes = toolGroups.includes('edit')
   // A writing task never goes to explore.
   const profile: Profile = writes ? 'general' : 'explore'
@@ -53,9 +58,9 @@ export function decide(answers: JevAnswers, config: Config): Decision {
   return { models: verifier ? [model, verifier] : [model], effort, toolGroups, profile, reasons }
 }
 
-function groupsOf(answers: JevAnswers): ToolGroup[] {
+function groupsOf(answers: JevAnswers, description: string): ToolGroup[] {
   const groups = GROUP_QUESTIONS.filter(([question, group]) => {
-    return answers[question].noul >= GROUP_THRESHOLDS[group]
+    return answers[question].noul >= GROUP_THRESHOLDS[group] && (group !== 'edit' || mayEdit(description))
   }).map(([, group]) => group)
   return ['read', ...groups]
 }

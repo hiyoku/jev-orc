@@ -78,6 +78,9 @@ flowchart LR
 
 - `tool.call` (Agent) consulta o JEV e aplica o effort.
 - `agent.spawn`, correlacionado por `tool_use_id`, aplica o modelo e o perfil de tools.
+- Um spawn roteado com a descrição `[jev] NN planner: ...` ou `[jev] NN reviewer: ...` recebe um perfil
+  sem as tools de edição (Edit, Write, NotebookEdit), seja qual for a resposta do JEV e também no
+  fallback. Isso não é um sandbox: um perfil com shell ainda consegue escrever arquivos.
 - Fail-open: o MOD nunca nega um spawn. Se o JEV falha (chave ausente, timeout, rede, `http_*`), o
   spawn segue em sonnet · medium (limitado por `maxModel`/`maxEffort`) e o motivo vai para o log.
 

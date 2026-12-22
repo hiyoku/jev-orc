@@ -152,6 +152,25 @@ test('JEV timeout falls back, with fallbackEffort', async ($, on) => {
   expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
 })
 
+test('a planner or reviewer gets no edit tools, routed or on the fallback', async ($, on) => {
+  let isDown = false
+  const w = await world($, on, { jev: () => (isDown ? {} : { ...WRITES, runs_shell: { noul: 0.9 } }) })
+  await callAgent($, agent('t1', { description: '[jev] 01 planner: slugify' }))
+  await callAgent($, agent('t2', { description: '[jev] 01 reviewer: slugify' }))
+  await callAgent($, agent('t3', { description: '[jev] 01 implementer: slugify' }))
+  isDown = true
+  await callAgent($, agent('t4', { description: '[jev] 02 reviewer: slugify' }))
+  await callAgent($, agent('t5', { description: '[jev] 02 implementer: slugify' }))
+  expect(w.spawns.map((s) => s.subagentType)).toEqual([
+    'jev-orchestrator:t-read-shell',
+    'jev-orchestrator:t-read-shell',
+    'jev-orchestrator:t-read-edit-shell',
+    'jev-orchestrator:t-read-shell-web-docs-browser',
+    FALLBACK_PROFILE,
+  ])
+  expect(w.registers).toContain('t-read-shell-web-docs-browser')
+})
+
 test('missing key: fallback and a single toast', async ($, on) => {
   const w = await world($, on, { env: {} })
   await callAgent($, agent('k1'))
