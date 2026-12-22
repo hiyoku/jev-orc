@@ -31,7 +31,7 @@ Ask the user now about a decision only they can make: left open, it blocks the r
 `docs/dev/NNN_<ShortDescriptionInPascalCase>/`, where NNN is the highest numeric prefix in
 `docs/dev/` plus 1, zero-padded to 3 digits (001 when there is none). Entries without a
 numeric prefix (`cost-analysis.md`, `known-limits.md`) are ignored.
-Keep `docs/dev/` out of git: the plan is local and never committed.
+The plan is local and never committed. When git does not ignore `docs/dev/`, tell the user at the end.
 
 ## 3. prompt.md
 
@@ -43,7 +43,7 @@ conversation can run it:
 
 ## Goal
 ## Context        <!-- stack, files involved, current behavior -->
-## Constraints    <!-- what must not change, project rules, the full test suite command, known environment breakage + the command that works (e.g. `tsc -p .` fails: use `tsc --noEmit`), whether run commits -->
+## Constraints    <!-- what must not change, project rules, the full test suite command (or "none"), known environment breakage + the command that works (e.g. `tsc -p .` fails: use `tsc --noEmit`), whether run commits -->
 ## Done when      <!-- verifiable criteria, how to check -->
 
 ## Activities
@@ -84,7 +84,7 @@ depends_on: [..]
 ## Files or areas       <!-- likely ones; the Planner closes the list -->
 ## Acceptance criteria  <!-- numbered; each one checkable by a command or by reading the code -->
 ## ADRs                 <!-- path: its rule in one line; only those that apply, or "none" -->
-## Tests                <!-- commands that check this activity alone -->
+## Tests                <!-- commands that check this activity alone, or "none" -->
 ## Out of scope
 ## Commit               <!-- message, or "no commit" -->
 ```
@@ -107,12 +107,12 @@ never share a wave: add a dependency between them.
 
 Before closing, confirm each point and fix the plan when one fails:
 - [ ] every activity is one delivery with its tests (section 4) and fits 1600 characters;
-- [ ] every one that edits files has numbered, checkable criteria, test commands, ADRs (or "none")
-      and a Commit line;
+- [ ] every one that edits files has numbered, checkable criteria, test commands (or "none"), ADRs
+      (or "none") and a Commit line;
 - [ ] none contradicts an ADR, or leaves open a decision that is the user's;
 - [ ] none needs a skill, web or MCP without a prior `report only` activity;
 - [ ] dependencies have no cycle, and no two activities of one wave may touch the same file;
-- [ ] prompt.md Constraints has the full test suite command and the known environment breakage.
+- [ ] prompt.md Constraints has the full test suite command (or "none") and the known environment breakage.
 
 Tell the user the folder, the activity table and the waves, and that
 `/jev-orchestrator:run NNN` executes it.
