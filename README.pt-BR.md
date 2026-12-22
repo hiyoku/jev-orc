@@ -53,7 +53,7 @@ Leia o `prompt.md` e as atividades geradas antes de rodar, sobretudo os critéri
 3. Se o revisor pede mudanças, um novo implementador corrige os achados e a revisão roda de novo, até 3 rodadas no total. Depois da terceira, a atividade falha: o diff fica na árvore, sem commit, e você vê os achados pendentes.
 4. Se um requisito contradiz outro ou uma ADR, ou se uma decisão é sua, a atividade para e pergunta a você.
 5. O que depende de uma atividade que falhou ou parou é pulado; o resto continua. A suíte completa de testes roda antes da primeira onda, para saber o que já falhava, e no fim de cada uma.
-6. No fim você recebe um relatório por atividade (aprovada, falhou, bloqueada ou pulada) com as rodadas usadas, os testes rodados e os achados pendentes. Commits só acontecem depois da aprovação, e só quando o plano ou você pedir. Uma atividade que mexeu em um arquivo que você já tinha alterado, ou que uma atividade que falhou ou parou também alterou, fica sem commit e você é avisado, e um push ou uma PR que deveria publicá-la é pulado.
+6. No fim você recebe um relatório por atividade (aprovada, falhou, bloqueada ou pulada) com as rodadas usadas, os testes rodados e os achados pendentes. Commits só acontecem depois da aprovação, e só quando o plano ou você pedir. Uma atividade que mexeu em um arquivo que você já tinha alterado, ou que outra atividade sem commit também alterou, ou que depende de uma atividade cujas edições ficaram sem commit, fica sem commit e você é avisado, e um push ou uma PR que deveria publicá-la é pulado.
 
 Atividades só de git (branch, push, PR) ou só de relatório não passam pelo ciclo. Planos escritos antes da 0.4.1 continuam rodando: os arquivos de tarefa já são os briefings, então o planejador é pulado, e, depois da rodada inicial, a suíte completa só roda uma vez, após a última onda que edita arquivos e antes de qualquer commit.
 
@@ -80,7 +80,7 @@ flowchart LR
 - `agent.spawn`, correlacionado por `tool_use_id`, aplica o modelo e o perfil de tools.
 - Um spawn roteado com a descrição `[jev] NN planner: ...` ou `[jev] NN reviewer: ...` recebe um perfil
   sem as tools de edição (Edit, Write, NotebookEdit), seja qual for a resposta do JEV e também no
-  fallback. Isso não é um sandbox: um perfil com shell ainda consegue escrever arquivos.
+  fallback. O revisor sempre recebe o shell, e `[jev] NN implementer: ...` sempre recebe edição e shell. Isso não é um sandbox: um perfil com shell ainda consegue escrever arquivos.
 - Fail-open: o MOD nunca nega um spawn. Se o JEV falha (chave ausente, timeout, rede, `http_*`), o
   spawn segue em sonnet · medium (limitado por `maxModel`/`maxEffort`) e o motivo vai para o log.
 

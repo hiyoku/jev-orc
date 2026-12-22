@@ -53,7 +53,7 @@ Read the generated `prompt.md` and the activity files before running, the accept
 3. If the reviewer asks for changes, a new implementer fixes the findings and the review runs again, up to 3 rounds in all. After the third, the activity fails: its diff stays in the tree, uncommitted, and you see the open findings.
 4. If a requirement contradicts another or an ADR, or a decision is yours, the activity stops and asks you.
 5. What depends on a failed or blocked activity is skipped; the rest goes on. The full test suite runs before the first wave, to know what already failed, and at the end of each one.
-6. At the end you get a report per activity (approved, failed, blocked or skipped) with the rounds used, the tests run and the open findings. Commits happen only after the approval, and only when the plan or you ask. An activity that touched a file you had already changed, or one a failed or blocked activity also changed, is left uncommitted and you are told, and a push or a PR that should publish it is skipped.
+6. At the end you get a report per activity (approved, failed, blocked or skipped) with the rounds used, the tests run and the open findings. Commits happen only after the approval, and only when the plan or you ask. An activity that touched a file you had already changed, or one that another uncommitted activity also changed, or that depends on an activity whose edits were not committed, is left uncommitted and you are told, and a push or a PR that should publish it is skipped.
 
 Activities that only change git (branch, push, PR) or only report skip the cycle. Plans written before 0.4.1 still run: their task files already are the briefings, so the planner is skipped, and after the initial run the full suite runs only once, after the last wave that edits files and before any commit.
 
@@ -79,8 +79,8 @@ flowchart LR
 - `tool.call` (Agent) queries JEV and applies the effort.
 - `agent.spawn`, correlated by `tool_use_id`, applies the model and the tool profile.
 - A routed spawn described as `[jev] NN planner: ...` or `[jev] NN reviewer: ...` gets a profile without
-  the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. This is
-  not a sandbox: a profile with shell can still write files.
+  the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. The
+  reviewer always gets shell, and `[jev] NN implementer: ...` always gets edit and shell. This is not a sandbox: a profile with shell can still write files.
 - Fail-open: the MOD never denies a spawn. If JEV fails (missing key, timeout, network, `http_*`),
   the spawn proceeds on sonnet · medium (capped by `maxModel`/`maxEffort`) and the reason goes to the log.
 
