@@ -21,8 +21,11 @@ What each numbered file goes through:
 - **Edits files, with `## Acceptance criteria`:** the whole cycle (section 3).
 - **Edits files, without it** (older plans): the file is already the briefing. Start the cycle at
   the Implementer; its "Done when" holds the criteria. Its commit is yours, not the agent's. Its
-  Reviewer also gets: "Older plan: run only this file's Verification. A failure that a later task
-  fixes is an observation."
+  Implementers and Reviewers also get: "Older plan: "Done when" and the listed ADRs win over "Exact
+  code" and "Steps". Where they disagree, the code follows "Done when" and the ADRs, and the reply
+  says so: that is no mismatch and no reason for BLOCKED. The commit comes after the approval: ignore
+  what "Done when" says about it." Its Reviewers also get: "Run only this file's Verification and what
+  "Done when" needs. A failure that a later task fixes is an observation."
 - **Only git, or only a report:** no cycle. Spawn one agent with the file, or do it yourself when
   it needs a skill, web search or an MCP tool. Check the result.
 
@@ -46,8 +49,12 @@ What each numbered file goes through:
 
 ## 3. The cycle
 
-Before the first wave, note what is already changed (`git status --porcelain -uall`), and run the
-full test suite once, if there is one: its failures are the "Known failures".
+`<root>` is the repository's root (`git rev-parse --show-toplevel`): the paths git prints start there.
+Keep the `-C '<root>'` below, since a `cd` may not last until the next command.
+
+Before the first wave, note what is already changed
+(`git -C '<root>' -c core.quotePath=false status --porcelain -uall`), and run the full
+test suite once, if there is one: its failures are the "Known failures".
 
 A **snapshot** is the id this prints. It holds the tree with its uncommitted and untracked files,
 and changes neither the tree nor the index:
@@ -65,14 +72,24 @@ The activities of a wave run in parallel, each at its own pace:
 1. **Planner.** Input: the activity file, whole.
 2. **Implementers.** Right before the activity's first one, take its `<base>` snapshot, kept for all
    its rounds. One per briefing. Input: the briefing, word for word, and `<base>`. Dependent
-   briefings go in sequence, the others in parallel. Hold a briefing whose file another running
-   activity is changing. When one reports that its briefing does not match the code, send the
-   mismatch to a new Planner before any review; the second time, the activity fails.
+   briefings go in sequence, the others in parallel.
+   Activities that share a file take turns: when any briefing names a file of an activity already
+   implementing, the whole activity waits, before its `<base>`, until that one is approved, failed or
+   blocked. A fix or a new briefing that adds such a file waits too; if two would wait for each other,
+   the lower number goes first.
+   When an Implementer reports that its briefing does not match the code, send the mismatch to a new
+   Planner before any review; the second time, the activity fails.
 3. **Reviewer**, once every implementer is done. Take the `<now>` snapshot. Input: the activity
-   file, `<base>`, `<now>`, the files its briefings and findings name, the "Known failures" and, from
-   the second round on, "Previous findings". Never pass the implementers' reports. A file in
-   `git diff --name-only <base> <now>` that no activity's briefing or finding names goes in as
-   "Unexplained files".
+   file, `<base>`, `<now>`, the files its briefings and findings name, the "Known failures", the files
+   of the other activities still running, failed or blocked as "Unstable files" (no briefing yet: the
+   "Files or areas" of its activity file, marked as likely) and, from the second round on,
+   "Previous findings". Never pass the implementers' reports. A file in
+   `git -C '<root>' -c core.quotePath=false diff --no-renames --name-only <base> <now>`
+   that no activity's briefing or finding names goes in as "Unexplained files".
+   When another activity changed one of its files after this one's `<base>`, the Reviewer and every
+   later Implementer also get "Shared files": the file, with the other's `<base>` and last `<now>` as
+   `<from>` and `<to>`. What changed there between them is the other's work: drop a finding that asks
+   to undo it.
 4. **Verdict.**
    - `APPROVED`: the activity is done.
    - `CHANGES_REQUESTED`: spawn a new Implementer with the original briefing, `<base>` and the
@@ -91,9 +108,11 @@ usable reply is spawned again once; the second time, the activity fails.
 
 ## 4. End of the wave
 
-1. Run the full test suite once. A failure that is not a known one is a finding for the activity
-   that caused it, which goes back to section 3, step 4, with the rounds it has left (none left: it
-   fails). Run the suite again after a fix, before any commit.
+1. Run the full test suite once, and the Reviewers' "Pending tests", even when there is no suite. A
+   pending test that still fails because of a failed or blocked activity proves nothing: leave its own
+   activity uncommitted and tell the user. Any other failure that is not a known one is a finding for
+   the activity that caused it, which goes back to section 3, step 4, with the rounds it has left (none
+   left: it fails). Run the suite and those tests again after a fix, before any commit.
    Older plans may break the suite between tasks: run it only after their last wave that edits
    files, before any of their commits, and a new failure there stops the plan.
 2. Commit each approved activity, only when the plan or the user asks, with explicit paths,
@@ -101,15 +120,19 @@ usable reply is spawned again once; the second time, the activity fails.
    the shell runs nothing in a name or message:
 
    ```bash
-   git --literal-pathspecs add -- '<path>' '<path>' && git --literal-pathspecs commit -F - -- '<path>' '<path>' <<'EOF'
+   git -C '<root>' --literal-pathspecs add -f -- '<path>' '<path>' && git -C '<root>' --literal-pathspecs commit -F - -- '<path>' '<path>' <<'EOF'
    <message>
    EOF
    ```
 
-   The paths are the files of its last `<base>` to `<now>` diff that its briefings or findings name,
+   `-f` is for tracked files under an ignored folder, which `add` refuses.
+   The paths are the files of its last `<base>` to `<now>` diff (listed as in section 3, so that a
+   renamed file gives both its names) that its briefings or findings name,
    plus the "Unexplained files" its Reviewer says it caused. That commits whole files. When one was
-   already changed before the first wave, or was also changed by a failed, blocked or "no commit"
-   activity, leave the activity uncommitted and tell the user.
+   already changed before the first wave, or was also changed by an activity left uncommitted (failed,
+   blocked, "no commit", or approved but held back by this rule), leave the activity uncommitted and
+   tell the user. Do the same when it depends, directly or not, on an activity whose edits were left
+   uncommitted: its commit would need code that is not there.
    Approved activities that share a file go in one commit.
 
 ## 5. Report
