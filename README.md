@@ -49,13 +49,15 @@ Read the generated `prompt.md` and the activity files before running, the accept
 2. Each activity of a wave goes through three roles, all of them subagents routed by JEV (no model or effort is set by hand):
    - the **planner** reads the code and the ADRs, and writes the briefings;
    - one **implementer** per briefing makes the change and runs its verification;
-   - the **reviewer** reads the real diff, runs the tests, and checks each acceptance criterion and ADR. It never edits.
+   - the **reviewer** reads the real diff, runs the tests, and checks each acceptance criterion and ADR. It is told not to edit, not prevented: it has a shell, and a routing fallback gives it every tool.
 3. If the reviewer asks for changes, a new implementer fixes the findings and the review runs again, up to 3 rounds in all. After the third, the activity fails: its diff stays in the tree, uncommitted, and you see the open findings.
 4. If a requirement contradicts another or an ADR, or a decision is yours, the activity stops and asks you.
 5. What depends on a failed or blocked activity is skipped; the rest goes on. The full test suite runs before the first wave, to know what already failed, and at the end of each one.
-6. At the end you get a report per activity (approved, failed, blocked or skipped) with the rounds used, the tests run and the open findings. Commits happen only after the approval, and only when the plan or you ask. An activity that touched a file you had already changed, or one a failed activity also changed, is left uncommitted and you are told.
+6. At the end you get a report per activity (approved, failed, blocked or skipped) with the rounds used, the tests run and the open findings. Commits happen only after the approval, and only when the plan or you ask. An activity that touched a file you had already changed, or one a failed or blocked activity also changed, is left uncommitted and you are told.
 
-Activities that only change git (branch, push, PR) or only report skip the cycle. Plans written before 0.4.1 still run: their task files already are the briefings, so the planner is skipped, and the full suite runs only after the last wave that edits files.
+Activities that only change git (branch, push, PR) or only report skip the cycle. Plans written before 0.4.1 still run: their task files already are the briefings, so the planner is skipped, and after the initial run the full suite runs only once, after the last wave that edits files and before any commit.
+
+The reviewer's diff does not show files ignored by git or uncommitted changes inside a submodule; the report says when an activity touched one.
 
 ```
 /jev-orchestrator:run 001
