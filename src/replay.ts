@@ -33,7 +33,7 @@ export function replay(lines: string[], config: Config): Replay {
     out.models[entry.models[0]] = (out.models[entry.models[0]] ?? 0) + 1
     out.efforts[entry.effort!] = (out.efforts[entry.effort!] ?? 0) + 1
     for (const name of STATS) values[name].push(entry.jev![name])
-    const decision = decide(answers, config)
+    const decision = decide(answers, config, entry.description)
     const before = route(entry.models, entry.effort, entry.profile)
     const after = route(decision.models, decision.effort, profileFor(decision))
     if (before !== after) out.changes.push({ tool_use_id: entry.tool_use_id, before, after })

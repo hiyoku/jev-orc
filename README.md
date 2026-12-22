@@ -22,16 +22,16 @@ The second command opens the plugin details, so just pick the scope you like (us
 
 You do not call JEV yourself. Once the plugin is on, every `Agent` spawn of the agents in scope (`agentScope`: Claude Code's own agents by default, or all of them) goes through JEV first, which reads the task text and picks the model, the effort and the tool profile for that subagent. If JEV is unavailable, the spawn still runs (sonnet · medium). The [Flow](#flow) section has the diagram, and `/jev-orc` turns it on or off.
 
-The plugin also ships two skills that make the most of this: `plan` cuts a request into small tasks, and `run` spawns one subagent per task. Small, mechanical tasks are what JEV sends to the cheapest model (haiku), so the plan is where most of the savings come from.
+The plugin also ships two skills that make the most of this: `plan` cuts a request into activities, and `run` takes each one through a planner, one or more implementers and a reviewer that tests the result. The planner's briefings are small and mechanical, which is what JEV sends to the cheapest model (haiku). Each activity costs at least three subagents, so for a very small request, ask Claude directly.
 
 ### Plan
 
 `/jev-orchestrator:plan <request>` turns a request into a folder `docs/dev/NNN_<ShortDescription>/` with:
 
-- `prompt.md`: goal, context, constraints, done criteria, the task table, and the execution waves (which tasks can run in parallel);
-- one file per task (`01_<name>.md`, `02_<name>.md`, ...), each cut small enough for a cheap model, with exact paths, code, and the verification command.
+- `prompt.md`: goal, context, constraints, done criteria, the activity table, and the execution waves (which activities can run in parallel);
+- one file per activity (`01_<name>.md`, `02_<name>.md`, ...): one verifiable delivery, implementation and tests together, with its requirements, numbered acceptance criteria, the project's ADRs that apply, and the test commands. It says what and why; the exact code is decided in `run`.
 
-It only writes files; nothing is executed. `docs/dev/` is ignored by git, so the plan stays local.
+It only writes files; nothing is executed. The plan is meant to stay local: add `docs/dev/` to your `.gitignore`.
 
 **Tip: write the request with an AI.** The plan is only as good as its input. Before calling `/jev-orchestrator:plan`, ask any AI assistant (Claude, ChatGPT, ...) to turn your idea into a complete request: goal, which files or areas are involved, what must not change, and how to check that it is done. Paste that text as the argument:
 
@@ -39,17 +39,25 @@ It only writes files; nothing is executed. `docs/dev/` is ignored by git, so the
 /jev-orchestrator:plan Add a --json flag to the export command. Files: src/cli/export.ts and its test. Keep the default output unchanged. Done when `npm test` passes and `export --json` prints valid JSON.
 ```
 
-Read the generated `prompt.md` and the task files before running; editing them is cheap, fixing a wrong run is not.
+Read the generated `prompt.md` and the activity files before running, the acceptance criteria above all, since they decide the approval; editing them is cheap, fixing a wrong run is not.
 
 ### Run
 
 `/jev-orchestrator:run <NNN>` executes the plan `docs/dev/NNN_*/` (with no number, the latest one):
 
 1. It reads `prompt.md` and follows the Execution section, wave by wave.
-2. Each task of a wave becomes one subagent, spawned in parallel and routed by JEV (no model or effort is set by hand).
-3. Each agent gets its task file first, what the tasks it depends on delivered, and a short context.
-4. If a task fails, the waves that depend on it stop and you are told; independent waves go on.
-5. At the end you get a report per task (done, failed, or skipped), and the results are checked. Commits only happen when you ask.
+2. Each activity of a wave goes through three roles, all of them subagents routed by JEV (no model or effort is set by hand):
+   - the **planner** reads the code and the ADRs, and writes the briefings;
+   - one **implementer** per briefing makes the change and runs its verification;
+   - the **reviewer** reads the real diff, runs the tests, and checks each acceptance criterion and ADR. It is told not to edit, not prevented: it gets no edit tools, but its shell can still write files.
+3. If the reviewer asks for changes, a new implementer fixes the findings and the review runs again, up to 3 rounds in all. After the third, the activity fails: its diff stays in the tree, uncommitted, and you see the open findings.
+4. If a requirement contradicts another or an ADR, or a decision is yours, the activity stops and asks you.
+5. What depends on a failed or blocked activity is skipped; the rest goes on. The full test suite runs before the first wave, to know what already failed, and at the end of each one.
+6. At the end you get a report per activity (approved, failed, blocked or skipped) with the rounds used, the tests run and the open findings. Commits happen only after the approval, and only when the plan or you ask. An activity that touched a file you had already changed, or one that another uncommitted activity also changed, or that depends on an activity whose edits were not committed, is left uncommitted and you are told, and a push or a PR that should publish it is skipped.
+
+Activities that only change git (branch, push, PR) or only report skip the cycle. Plans written before 0.4.1 still run: their task files already are the briefings, so the planner is skipped, and after the initial run the full suite runs only once, after the last wave that edits files and before any commit.
+
+Activities that edit files need a git repository. The reviewer's diff does not show files ignored by git or uncommitted changes inside a submodule; the report says when an activity touched one.
 
 ```
 /jev-orchestrator:run 001
@@ -70,6 +78,9 @@ flowchart LR
 
 - `tool.call` (Agent) queries JEV and applies the effort.
 - `agent.spawn`, correlated by `tool_use_id`, applies the model and the tool profile.
+- A routed spawn described as `[jev] NN planner: ...` or `[jev] NN reviewer: ...` gets a profile without
+  the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. The
+  reviewer always gets shell, and `[jev] NN implementer: ...` always gets edit and shell. This is not a sandbox: a profile with shell can still write files.
 - Fail-open: the MOD never denies a spawn. If JEV fails (missing key, timeout, network, `http_*`),
   the spawn proceeds on sonnet · medium (capped by `maxModel`/`maxEffort`) and the reason goes to the log.
 
@@ -88,6 +99,9 @@ log, the status line, toasts, or error messages. With no key at all, every route
 **Via OpenRouter:** OpenRouter hosts JEV with the same System One API. Put an OpenRouter key in
 `typesafeApiKey` and set **JEV endpoint** (`jevEndpoint`) to `https://openrouter.ai/api/v1/systemone`.
 The endpoint must be https, since the key goes with every call.
+
+The JEV version is pinned, so a new release does not change the routing on its own: `jev-1.14.0`, or
+`typesafe/jev-1.14` when the endpoint is OpenRouter's.
 
 ## Modes
 
@@ -199,7 +213,7 @@ calibrated yet; recalibration will be done with log data (user's decision).
 
 Off by default (`mainEffort=false`). The routing above applies to subagents only; your own prompts
 run on the session model with your effort. When on (and `mode=auto`), each typed prompt goes to
-JEV first and its effort becomes the one JEV picked (deliberation), capped by `maxEffort`. JEV also reads the agent's last reply, so a short follow-up ("yes", "explain more") is judged by what it picks up. The model never changes: switching it mid-conversation would throw away the
+JEV first and its effort becomes the one JEV picked (deliberation), capped by `maxEffort`. As for the subagents, that is the median of the chances JEV gives each level, not their average. JEV also reads the agent's last reply, so a short follow-up ("yes", "explain more") is judged by what it picks up. The model never changes: switching it mid-conversation would throw away the
 prompt cache. It costs one JEV call, and up to 8 s of wait, before each prompt. The
 status line shows `prompt·<effort>` and the log an entry with `"outcome":"main"`; without JEV the
 prompt keeps your effort.

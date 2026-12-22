@@ -18,10 +18,13 @@ type JevDollar = Pick<CoreEngineInterface, 'http' | 'env' | 'clock'>
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
-// model: the version that answered (`jev-latest` resolves to one), so a calibration never mixes two.
+// model: the version that answered, so a calibration never mixes two.
 export type JevReply = { answers: JevAnswers; model?: string }
 
 const MODEL_CHARS = 64
+
+// Pinned, not `jev-latest`: the alias moves, and the cuts in policy.ts read this version's numbers. OpenRouter lists the same one under its own ID.
+const modelFor = (endpoint: string) => (/^https:\/\/openrouter\.ai\//i.test(endpoint) ? 'typesafe/jev-1.14' : 'jev-1.14.0')
 
 function parse(text: string): JevReply {
   let body: { answers?: unknown; model?: unknown }
@@ -58,7 +61,7 @@ export async function askJev(
   const req = $.http.fetch(config.endpoint, {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'jev-latest', state, questions }),
+    body: JSON.stringify({ model: modelFor(config.endpoint), state, questions }),
   }).catch(() => { throw new JevError('network') })
   const timeout = $.clock.sleep(JEV_TIMEOUT_MS).then(() => { throw new JevError('timeout') })
   const res = await Promise.race([req, timeout])
