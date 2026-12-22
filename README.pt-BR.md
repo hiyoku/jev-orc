@@ -22,14 +22,14 @@ O segundo comando abre os detalhes do plugin, é só escolher o escopo que prefe
 
 Você não chama o JEV diretamente. Com o plugin ligado, todo spawn de `Agent` dos agentes no escopo (`agentScope`: por padrão os agentes do próprio Claude Code, ou todos) passa antes pelo JEV, que lê o texto da tarefa e escolhe o modelo, o effort e o perfil de tools daquele subagente. Se o JEV estiver indisponível, o spawn roda mesmo assim (sonnet · medium). A seção [Fluxo](#fluxo) tem o diagrama, e o `/jev-orc` liga e desliga.
 
-O plugin traz também duas skills que aproveitam isso ao máximo: `plan` corta um pedido em tarefas pequenas e `run` dispara um subagente por tarefa. Tarefas pequenas e mecânicas são as que o JEV manda para o modelo mais barato (haiku), então é no plano que está a maior parte da economia.
+O plugin traz também duas skills que aproveitam isso ao máximo: `plan` corta um pedido em atividades e `run` leva cada uma por um planejador, um ou mais implementadores e um revisor que testa o resultado. Os briefings do planejador são pequenos e mecânicos, do tipo que o JEV manda para o modelo mais barato (haiku). Cada atividade custa pelo menos três subagentes; para um pedido muito pequeno, peça direto ao Claude.
 
 ### Plan
 
 `/jev-orchestrator:plan <pedido>` transforma um pedido numa pasta `docs/dev/NNN_<DescricaoCurta>/` com:
 
-- `prompt.md`: objetivo, contexto, restrições, critérios de pronto, a tabela de tarefas e as ondas de execução (quais tarefas rodam em paralelo);
-- um arquivo por tarefa (`01_<nome>.md`, `02_<nome>.md`, ...), cada uma pequena o bastante para um modelo barato, com caminhos exatos, código e o comando de verificação.
+- `prompt.md`: objetivo, contexto, restrições, critérios de pronto, a tabela de atividades e as ondas de execução (quais atividades rodam em paralelo);
+- um arquivo por atividade (`01_<nome>.md`, `02_<nome>.md`, ...): uma entrega verificável, com implementação e testes juntos, seus requisitos, critérios de aceite numerados, as ADRs do projeto que se aplicam e os comandos de teste. Ele diz o que e por quê; o código exato é decidido no `run`.
 
 Ele só escreve arquivos; nada é executado. `docs/dev/` é ignorado pelo git, então o plano fica local.
 
@@ -39,17 +39,23 @@ Ele só escreve arquivos; nada é executado. `docs/dev/` é ignorado pelo git, e
 /jev-orchestrator:plan Adicionar a flag --json ao comando export. Arquivos: src/cli/export.ts e seu teste. A saída padrão não muda. Pronto quando `npm test` passar e `export --json` imprimir JSON válido.
 ```
 
-Leia o `prompt.md` e as tarefas geradas antes de rodar; editar é barato, consertar uma execução errada não é.
+Leia o `prompt.md` e as atividades geradas antes de rodar, sobretudo os critérios de aceite, que decidem a aprovação; editar é barato, consertar uma execução errada não é.
 
 ### Run
 
 `/jev-orchestrator:run <NNN>` executa o plano `docs/dev/NNN_*/` (sem número, o mais recente):
 
 1. Lê o `prompt.md` e segue a seção Execution, onda por onda.
-2. Cada tarefa de uma onda vira um subagente, disparado em paralelo e roteado pelo JEV (nenhum modelo ou effort é definido à mão).
-3. Cada agente recebe primeiro o arquivo da sua tarefa, o que as tarefas das quais depende entregaram e um contexto curto.
-4. Se uma tarefa falha, as ondas que dependem dela param e você é avisado; ondas independentes continuam.
-5. No fim você recebe um relatório por tarefa (feita, falhou ou pulada) e os resultados são conferidos. Commits só acontecem quando você pedir.
+2. Cada atividade de uma onda passa por três papéis, todos subagentes roteados pelo JEV (nenhum modelo ou effort é definido à mão):
+   - o **planejador** lê o código e as ADRs e escreve os briefings;
+   - um **implementador** por briefing faz a mudança e roda a verificação;
+   - o **revisor** lê o diff real, roda os testes e confere cada critério de aceite e cada ADR. Ele nunca edita.
+3. Se o revisor pede mudanças, um novo implementador corrige os achados e a revisão roda de novo, até 3 rodadas no total. Depois da terceira, a atividade falha: o diff fica na árvore, sem commit, e você vê os achados pendentes.
+4. Se um requisito contradiz outro ou uma ADR, ou se uma decisão é sua, a atividade para e pergunta a você.
+5. O que depende de uma atividade que falhou ou parou é pulado; o resto continua. A suíte completa de testes roda no fim de cada onda.
+6. No fim você recebe um relatório por atividade (aprovada, falhou, bloqueada ou pulada) com as rodadas usadas, os testes rodados e os achados pendentes. Commits só acontecem depois da aprovação, e só quando o plano ou você pedir.
+
+Atividades só de git (branch, push, PR) ou só de relatório não passam pelo ciclo. Planos escritos antes da 0.4.1 continuam rodando: os arquivos de tarefa já são os briefings, então o planejador é pulado.
 
 ```
 /jev-orchestrator:run 001
