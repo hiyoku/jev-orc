@@ -322,7 +322,7 @@ test('a repeated tool_use_id is routed once', async ($, on) => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
 
-test('MAX_AGENTS parallel spawns: right decisions, at most PARALLELISM JEV calls in flight', async ($, on) => {
+test('a burst past MAX_AGENTS: every spawn routed, at most PARALLELISM JEV calls in flight', async ($, on) => {
   let inFlight = 0
   let peak = 0
   const w = await world($, on, {
@@ -333,16 +333,19 @@ test('MAX_AGENTS parallel spawns: right decisions, at most PARALLELISM JEV calls
       return body.state.tarefa === 'edit' ? WRITES : READ_ONLY
     },
   })
-  const ids = Array.from({ length: MAX_AGENTS }, (_, i) => `p${i}`)
+  const ids = Array.from({ length: MAX_AGENTS + 3 }, (_, i) => `p${i}`)
   await Promise.all(ids.map((id, i) => callAgent($, agent(id, { prompt: i % 2 ? 'edit' : 'read' }))))
   expect(peak).toBe(PARALLELISM)
-  expect(w.bodies).toHaveLength(MAX_AGENTS)
+  expect(w.bodies).toHaveLength(ids.length)
   expect(new Set(w.registers).size).toBe(w.registers.length)
   for (const [i, id] of ids.entries()) {
     const spawn = w.spawns.find((s) => s.tool_use_id === id)!
     expect(spawn.model).toBe(i % 2 ? 'sonnet' : 'haiku')
     expect(spawn.subagentType).toBe(i % 2 ? 'jev-orchestrator:t-read-edit' : 'jev-orchestrator:t-read')
   }
+  // none of them has completed: one more is still routed
+  await callAgent($, agent('late', { prompt: 'read' }))
+  expect(w.spawns.at(-1)!.subagentType).toBe('jev-orchestrator:t-read')
 })
 
 test('a queue wait that would overrun the hook budget falls back', async ($, on) => {
@@ -356,34 +359,6 @@ test('a queue wait that would overrun the hook budget falls back', async ($, on)
   expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
   await w.clock.advance(TIMEOUT_MS)
   await Promise.all(holders)
-})
-
-test('the agent limit falls back until a routed agent completes', async ($, on) => {
-  const w = await world($, on)
-  for (let i = 0; i < MAX_AGENTS; i++) await callAgent($, agent(`m${i}`))
-  await callAgent($, agent('over'))
-  expect(w.bodies).toHaveLength(MAX_AGENTS)
-  expect(w.spawns.at(-1)!.subagentType).toBe(FALLBACK_PROFILE)
-  const done = { answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as const
-  await $.turn.complete({ ...done }) // the main loop's turn frees nothing
-  await callAgent($, agent('still'))
-  expect(w.bodies).toHaveLength(MAX_AGENTS)
-  for (const id of ['a-m0', 'a-over', 'a-still']) await $.turn.complete({ ...done, agentId: id })
-  await callAgent($, agent('again'))
-  expect(w.bodies).toHaveLength(MAX_AGENTS + 1)
-  expect(w.spawns.at(-1)!.subagentType).toBe('jev-orchestrator:t-read')
-})
-
-test('a burst of Agent calls routes at most MAX_AGENTS, the rest falls back', async ($, on) => {
-  const w = await world($, on, { jev: async () => (await tick(), READ_ONLY) })
-  const ids = Array.from({ length: MAX_AGENTS + 3 }, (_, i) => `b${i}`)
-  await Promise.all(ids.map((id) => callAgent($, agent(id))))
-  await settle()
-  expect(w.bodies).toHaveLength(MAX_AGENTS)
-  expect(w.spawns.filter((s) => s.subagentType === 'jev-orchestrator:t-read')).toHaveLength(MAX_AGENTS)
-  const fallbacks = w.logLines().filter((l) => l.outcome === 'fallback')
-  expect(fallbacks).toHaveLength(3)
-  for (const l of fallbacks) expect(l.reasons).toEqual(['maxAgents'])
 })
 
 // Decision log

@@ -30,7 +30,7 @@ Deixaram de ser opções; se um dia precisar, mude em `src/config.ts`.
 
 | Valor | Fixo em |
 |---|---|
-| Agents roteados ativos | no máximo 8; acima disso, fallback |
+| Agents ativos para o verificador do `multiModel` disparar | menos de 8; os seus agents são roteados, não importa quantos rodem |
 | Consultas simultâneas ao JEV | 4 |
 | Timeout do JEV | 8000 ms (o hook tem 10 s) |
 | Fallback quando o JEV falha | `sonnet` · `medium` · todos os grupos de tools, limitado por `maxModel`/`maxEffort` |

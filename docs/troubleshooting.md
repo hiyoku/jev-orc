@@ -29,7 +29,7 @@ tail -n 20 ~/.claude/jev-orchestrator/decisions.jsonl | jq -c 'select(.outcome==
 | `http_<status>` | HTTP error response (e.g., `http_401`: invalid key) |
 | `bad_payload` | JEV response outside the expected format |
 
-With no `error` and `reasons` such as `maxAgents` or `parallelism`, the agent limit (8) or the JEV queue (4) was reached.
+With no `error` and `parallelism` in `reasons`, the spawn waited too long for one of the 4 simultaneous JEV queries. `maxAgents` appears only in lines from 0.4.1 and older, which did not route past 8 agents.
 
 ## An expected tool does not appear in the profile
 

@@ -30,7 +30,7 @@ No longer options; changed in `src/config.ts` if ever needed.
 
 | Value | Fixed at |
 |---|---|
-| Active routed agents | at most 8; past that, fallback |
+| Active agents for the `multiModel` verifier to start | fewer than 8; your own agents are routed however many run |
 | Simultaneous JEV queries | 4 |
 | JEV timeout | 8000 ms (the hook has 10 s) |
 | Fallback when JEV fails | `sonnet` · `medium` · every tool group, capped by `maxModel`/`maxEffort` |

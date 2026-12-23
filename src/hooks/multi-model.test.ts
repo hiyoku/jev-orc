@@ -119,7 +119,6 @@ test('multiModel off: no verifier', async ($, on) => {
 
 test('agent limit full: the verifier is not spawned', { options: MULTI }, async ($, on) => {
   const w = await world($, on)
-  // MAX_AGENTS routed, then one more that falls back and still counts as active
   for (let i = 1; i <= MAX_AGENTS + 1; i++) await w.call(`p${i}`)
   await $.turn.complete({ ...done, agentId: 'a1', answer: 'x' })
   await tick()

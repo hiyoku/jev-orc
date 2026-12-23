@@ -106,7 +106,8 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const warned = { log: false }
   // ponytail: oldest-first eviction past the cap; a repeat older than 1000 routings is routed again; revisit if decisions.jsonl shows a tool_use_id routed twice
   const routedIds = new Set<string>()
-  // Routed agents running, by agentId, freed at their turn.complete.
+  // Agents running, by agentId, freed at their turn.complete. With `reserved`, what MAX_AGENTS
+  // counts before a verifier starts; the user's own spawns are routed however many run.
   const active = new Set<string>()
   // Slots taken by Agent calls in flight, by tool_use_id: moved to `active` at agent.spawn,
   // released when the call ends without one.
@@ -214,7 +215,6 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     let error: JevErrorKind | undefined
     let fellBack = false
     try {
-      if (active.size + reserved.size >= MAX_AGENTS) throw new Error('maxAgents')
       reserved.add(e.tool_use_id)
       if (!(await limiter.acquire((ms, signal) => $.clock.sleep(ms, { signal })))) throw new Error('parallelism')
       const task = agentState(e.prompt, type, hintFor(type, offered.get(type), config.agentHints), description)
