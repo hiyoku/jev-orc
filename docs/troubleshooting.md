@@ -29,7 +29,14 @@ tail -n 20 ~/.claude/jev-orchestrator/decisions.jsonl | jq -c 'select(.outcome==
 | `http_<status>` | HTTP error response (e.g., `http_401`: invalid key) |
 | `bad_payload` | JEV response outside the expected format |
 
-With no `error` and `parallelism` in `reasons`, the spawn waited too long for one of the 4 simultaneous JEV queries. `maxAgents` appears only in lines from 0.4.1 and older, which did not route past 8 agents.
+`http_429` is JEV's rate limit, which a large burst of agents can reach: set `maxAgents` to run fewer at once.
+
+Fallback lines with no `error` and `maxAgents` or `parallelism` in `reasons` come from 0.4.1 and older, which had fixed limits.
+
+## An agent is refused with "agents are already running"
+
+The `maxAgents` option is set and that many routed agents are running. Claude is told to wait and try again;
+the log has an `outcome: "skip"` line with `maxAgents` in `reasons`. Raise the option, or set it to `0` for no limit.
 
 ## An expected tool does not appear in the profile
 

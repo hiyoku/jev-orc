@@ -17,6 +17,7 @@ Adjust via `/config` (row `jev-orchestrator.<field>`) or `pluginConfigs["jev-orc
 | `maxEffort` | string | `xhigh` | `low`..`max` | the highest effort JEV may pick, for subagents and (`mainEffort`) your prompts |
 | `mainEffort` | boolean | `false` | | JEV sets the effort of your own prompts; the session model stays. Sends JEV your prompt and the agent's last reply |
 | `multiModel` | boolean | `false` | | a second, stronger model reviews hard tasks JEV is unsure about (verifier) |
+| `maxAgents` | number | `0` | whole number, 0 or more | how many routed agents may run at the same time; `0`: no limit. Past it the spawn is refused and Claude is told to wait for one to finish. Only the agents the plugin routes count (see `mode` and `agentScope`) |
 | `compareModel` | string | `auto` | `auto`, `haiku`, `sonnet`, `opus`, `fable` | model the status line prices the routed tokens against; auto: the model of your session. Only the status line changes, not the routing |
 | `statusStyle` | string | `nerd` | `nerd`, `plain` | nerd: Nerd Font icons and `│` separators (needs a Nerd Font in the terminal); plain: text only, the previous format |
 | `showStatus` | boolean | `true` | | draw the JEV status line; off: no line, the mode and the savings stay in the plugin state (`$.state` keys `mode`, `total`, `key`) for another plugin to draw |
@@ -30,8 +31,6 @@ No longer options; changed in `src/config.ts` if ever needed.
 
 | Value | Fixed at |
 |---|---|
-| Active agents for the `multiModel` verifier to start | fewer than 8; your own agents are routed however many run |
-| Simultaneous JEV queries | 4 |
 | JEV timeout | 8000 ms (the hook has 10 s) |
 | Fallback when JEV fails | `sonnet` · `medium` · every tool group, capped by `maxModel`/`maxEffort` |
 | Prices (US$/MTok, input/output/cache read/cache write) | haiku 0.1/0.5/0.01/0.125 · sonnet 2/10/0.2/2.5 · opus 4/20/0.2/5 |

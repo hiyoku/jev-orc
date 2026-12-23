@@ -70,3 +70,13 @@ test('agentHints is read as name=text pairs, empty by default', () => {
   expect(loadConfig({}).config.agentHints.size).toBe(0)
   expect(loadConfig({ agentHints: 'go-reviewer=reviews Go|Plan=plans' }).config.agentHints.get('go-reviewer')).toBe('reviews Go')
 })
+
+test('maxAgents: no limit by default, a whole number from 0, anything else falls back with a warning', () => {
+  expect(loadConfig({}).config.maxAgents).toBe(0)
+  expect(loadConfig({ maxAgents: 6 }).config.maxAgents).toBe(6)
+  for (const maxAgents of [-1, 1.5, NaN, '6']) {
+    const { config, warnings } = loadConfig({ maxAgents })
+    expect(config.maxAgents).toBe(0)
+    expect(warnings).toHaveLength(1)
+  }
+})

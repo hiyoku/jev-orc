@@ -2,7 +2,6 @@ import type { AgentSpawnInput, On } from 'claude-code'
 import { expect, mock, test as baseTest, type Engine } from 'claude-code/testing'
 import { FALLBACK_PROFILE } from '../agents/profiles'
 import { LOG_PATH } from '../log'
-import { MAX_AGENTS, PARALLELISM } from '../config'
 import { STRINGS } from '../i18n'
 import { TOTAL_KEY } from '../savings'
 import { HISTORY_KEY, type HistoryEntry } from '../history'
@@ -322,20 +321,10 @@ test('a repeated tool_use_id is routed once', async ($, on) => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
 
-test('a burst past MAX_AGENTS: every spawn routed, at most PARALLELISM JEV calls in flight', async ($, on) => {
-  let inFlight = 0
-  let peak = 0
-  const w = await world($, on, {
-    jev: async (body) => {
-      peak = Math.max(peak, ++inFlight)
-      await tick()
-      inFlight--
-      return body.state.tarefa === 'edit' ? WRITES : READ_ONLY
-    },
-  })
-  const ids = Array.from({ length: MAX_AGENTS + 3 }, (_, i) => `p${i}`)
+test('no limit by default: a burst is routed whole, with the right decisions', async ($, on) => {
+  const w = await world($, on, { jev: async (body) => (await tick(), body.state.tarefa === 'edit' ? WRITES : READ_ONLY) })
+  const ids = Array.from({ length: 20 }, (_, i) => `p${i}`)
   await Promise.all(ids.map((id, i) => callAgent($, agent(id, { prompt: i % 2 ? 'edit' : 'read' }))))
-  expect(peak).toBe(PARALLELISM)
   expect(w.bodies).toHaveLength(ids.length)
   expect(new Set(w.registers).size).toBe(w.registers.length)
   for (const [i, id] of ids.entries()) {
@@ -343,22 +332,31 @@ test('a burst past MAX_AGENTS: every spawn routed, at most PARALLELISM JEV calls
     expect(spawn.model).toBe(i % 2 ? 'sonnet' : 'haiku')
     expect(spawn.subagentType).toBe(i % 2 ? 'jev-orchestrator:t-read-edit' : 'jev-orchestrator:t-read')
   }
-  // none of them has completed: one more is still routed
-  await callAgent($, agent('late', { prompt: 'read' }))
+})
+
+test('maxAgents: a burst starts only that many, and an agent that ends, even aborted, frees its slot', { options: { maxAgents: 2 } }, async ($, on) => {
+  const w = await world($, on, { jev: async () => (await tick(), READ_ONLY) })
+  const results = (await Promise.all(['b0', 'b1', 'b2'].map((id) => callAgent($, agent(id))))) as { deny?: string }[]
+  expect(results.map((r) => r.deny !== undefined)).toEqual([false, false, true])
+  expect(results[2].deny).toContain('2 agents are already running')
+  await settle()
+  expect(w.bodies).toHaveLength(2)
+  expect(w.spawns).toHaveLength(2)
+  expect(w.logLines().find((l) => l.tool_use_id === 'b2')).toMatchObject({ outcome: 'skip', reasons: ['maxAgents'] })
+  const done = { answer: '', durationMs: 1, turnId: 't' } as const
+  await $.turn.complete({ ...done, isAborted: false, reason: 'answer' }) // the main loop's turn frees nothing
+  expect(((await callAgent($, agent('still'))) as { deny?: string }).deny).toBeDefined()
+  await $.turn.complete({ ...done, isAborted: true, reason: 'aborted', agentId: 'a-b0' })
+  await callAgent($, agent('again'))
+  expect(w.spawns.at(-1)!.tool_use_id).toBe('again')
   expect(w.spawns.at(-1)!.subagentType).toBe('jev-orchestrator:t-read')
 })
 
-test('a queue wait that would overrun the hook budget falls back', async ($, on) => {
-  const w = await world($, on, { jev: () => new Promise(() => {}) })
-  const holders = Array.from({ length: PARALLELISM }, (_, i) => callAgent($, agent(`holder${i}`)))
-  const queued = callAgent($, agent('queued'))
-  await w.clock.advance(1500) // budget 10000 - JEV_TIMEOUT_MS 8000 - margin 500
-  await queued
-  expect(w.bodies).toHaveLength(PARALLELISM)
-  expect(w.spawns[0].tool_use_id).toBe('queued')
-  expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
-  await w.clock.advance(TIMEOUT_MS)
-  await Promise.all(holders)
+test('maxAgents leaves the spawns the plugin does not route alone', { options: { maxAgents: 1 } }, async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('one'))
+  await callAgent($, agent('fork', { subagent_type: 'fork' }))
+  expect(w.spawns).toHaveLength(2)
 })
 
 // Decision log

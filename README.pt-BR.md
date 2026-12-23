@@ -136,6 +136,9 @@ escolher manualmente, desligue (`mode=off`) ou use `explicit` e chame sem o marc
 `maxModel`/`maxEffort` limitam o que o JEV pode escolher. O `maxEffort` também limita o effort dos
 seus próprios prompts (o agente principal) quando `mode` não é `off`, mesmo com `mainEffort` desligado.
 
+Os agentes rodam em paralelo sem limite. Para limitar quantos rodam ao mesmo tempo, defina `maxAgents`:
+acima dele o disparo é recusado, e o Claude espera um terminar antes de tentar de novo.
+
 ## Status line
 
 Por padrão (`statusStyle: nerd`) cada parte ganha um ícone Nerd Font e as partes são separadas por

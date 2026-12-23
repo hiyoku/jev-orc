@@ -135,6 +135,9 @@ manually, turn it off (`mode=off`) or use `explicit` and call without the `[jev]
 `maxModel`/`maxEffort` cap what JEV may pick. `maxEffort` also caps the effort of your own
 prompts (the main agent) when `mode` is not `off`, even with `mainEffort` off.
 
+Agents run in parallel with no limit. To cap how many run at once, set `maxAgents`: past it a spawn
+is refused, and Claude waits for one to finish before trying again.
+
 ## Status line
 
 By default (`statusStyle: nerd`) each part gets a Nerd Font icon and the parts are split by `│`:

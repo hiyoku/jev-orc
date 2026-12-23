@@ -96,6 +96,13 @@
       "description": "A second, stronger model reviews hard tasks JEV is unsure about.",
       "default": false
     },
+    "maxAgents": {
+      "type": "number",
+      "title": "Max agents at once",
+      "description": "How many routed agents may run at the same time. 0: no limit. Past it, a new agent is refused and Claude is told to wait for one to finish.",
+      "default": 0,
+      "min": 0
+    },
     "typesafeApiKey": {
       "type": "string",
       "title": "JEV API key (TypeSafe or OpenRouter)",

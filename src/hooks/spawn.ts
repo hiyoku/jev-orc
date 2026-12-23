@@ -1,11 +1,10 @@
 import { update, type AgentSpawnResult, type EngineInterface, type On } from 'claude-code'
 import { fallbackProfileFor, PROFILE_MATCHER, profileFor } from '../agents/profiles'
 import { hintFor, intercepts, swapsProfile, type Offered } from '../agents/scope'
-import { EFFORTS, HOOK_BUDGET_MS, JEV_TIMEOUT_MS, MAX_AGENTS, PARALLELISM, PRICES, type Config, type Effort, type LogLevel, type Model } from '../config'
+import { EFFORTS, PRICES, type Config, type Effort, type LogLevel, type Model } from '../config'
 import { decide, desiredEffort, projectEffort } from '../domain/policy'
 import type { JevAnswers } from '../jev/answers'
 import { askJev, JevError, type JevErrorKind } from '../jev/client'
-import { createLimiter } from '../jev/limiter'
 import { agentState, mainState, type JevState } from '../jev/state'
 import { jevNumbers, logDecision, type LogEntry, type LogIo } from '../log'
 import { addAgent, EMPTY_SAVINGS, formatStatus, TOTAL_KEY } from '../savings'
@@ -15,9 +14,10 @@ import type { Savings } from '../../types/index'
 
 const MARKER = /^\[jev\]\s*/
 const DEFAULT_TYPE = 'general-purpose'
-// What the hook keeps of its budget beyond the queue wait and the JEV timeout.
-const QUEUE_MARGIN_MS = 500
 const ROUTED_IDS_CAP = 1000
+// Read by the model, as the error of the refused Agent call.
+const limitMessage = (max: number) =>
+  `jev-orchestrator: ${max} agents are already running, the limit the user set (maxAgents). The task did not fail and nothing was started: wait for one of them to finish, then make this same Agent call again.`
 const VERIFY_PROFILE = 'jev-orchestrator:t-read'
 const VERIFY_INSTRUCTION =
   'Review the answer above against the task. Point out errors, gaps and risks, citing file:line. Do not edit anything.'
@@ -91,7 +91,7 @@ type Routed = { model: Model; verifier?: Model; effort: Effort; profile: string;
 type Verification = { tool_use_id: string; prompt: string; verifier: Model; description: string }
 
 // tool.call (Agent) decides and applies the effort; agent.spawn, correlated by tool_use_id,
-// applies model and tool profile. Fail-open: never a deny.
+// applies model and tool profile. Fail-open: a failure never denies; only the user's maxAgents does.
 // `session` holds the routed profiles and the language, filled by `ready` once per load: the hooks that read them await it first.
 export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const { registered, text } = session
@@ -106,8 +106,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const warned = { log: false }
   // ponytail: oldest-first eviction past the cap; a repeat older than 1000 routings is routed again; revisit if decisions.jsonl shows a tool_use_id routed twice
   const routedIds = new Set<string>()
-  // Agents running, by agentId, freed at their turn.complete. With `reserved`, what MAX_AGENTS
-  // counts before a verifier starts; the user's own spawns are routed however many run.
+  // Agents running, by agentId, freed at their turn.complete. With `reserved`, what maxAgents counts.
   const active = new Set<string>()
   // Slots taken by Agent calls in flight, by tool_use_id: moved to `active` at agent.spawn,
   // released when the call ends without one.
@@ -123,10 +122,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   // The main loop's last answer, so JEV sees what a short follow-up ("yes", "explain more") refers to.
   // ponytail: held per load; the first prompt after a reload goes without it
   let lastAnswer: string | undefined
-  // Waiting on the queue is the hook's own time (no $ call is in flight), and the JEV timeout is
-  // a $.clock.sleep, paid from the budget too: the wait gets what is left of the budget after them.
-  const maxQueueWaitMs = HOOK_BUDGET_MS - JEV_TIMEOUT_MS - QUEUE_MARGIN_MS
-  const limiter = createLimiter(PARALLELISM, maxQueueWaitMs)
+  const isFull = () => config.maxAgents > 0 && active.size + reserved.size >= config.maxAgents
 
   const markRouted = (id: string) => {
     routedIds.add(id)
@@ -205,8 +201,13 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       isOwnSpawn(next.origin.plugin, $.plugin.name, type) ||
       routedIds.has(e.tool_use_id)
     if (untouched) return next(e)
-    markRouted(e.tool_use_id)
     const description = e.description.replace(MARKER, '')
+    if (isFull()) {
+      logTo($, session, config.logLevel, warned, { tool_use_id: e.tool_use_id, description, outcome: 'skip', models: [], reasons: ['maxAgents'] })
+      return { deny: limitMessage(config.maxAgents) }
+    }
+    markRouted(e.tool_use_id)
+    reserved.add(e.tool_use_id)
 
     let routed: Routed
     let answers: JevAnswers | undefined
@@ -215,15 +216,9 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     let error: JevErrorKind | undefined
     let fellBack = false
     try {
-      reserved.add(e.tool_use_id)
-      if (!(await limiter.acquire((ms, signal) => $.clock.sleep(ms, { signal })))) throw new Error('parallelism')
       const task = agentState(e.prompt, type, hintFor(type, offered.get(type), config.agentHints), description)
       asked = task
-      try {
-        ({ answers, model: jevModel } = await askJev(jevIo($), task, config))
-      } finally {
-        limiter.release()
-      }
+      ;({ answers, model: jevModel } = await askJev(jevIo($), task, config))
       const decision = decide(answers, config, description)
       routed = { model: decision.models[0], verifier: decision.models[1], effort: decision.effort, profile: profileFor(decision), reasons: decision.reasons }
     } catch (err) {
@@ -302,7 +297,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     // plugin's origin, so both routing hooks pass it through (isOwnSpawn).
     const verify = async ({ tool_use_id, prompt, verifier, description }: Verification, answer: string) => {
       if (!registered.has(VERIFY_PROFILE)) return $.ui.toast(text.s.toastVerifierProfile(VERIFY_PROFILE))
-      if (active.size + reserved.size >= MAX_AGENTS) return $.ui.toast(text.s.toastVerifierMax)
+      if (isFull()) return $.ui.toast(text.s.toastVerifierMax)
       dispatching.set(VERIFY_PROFILE, (dispatching.get(VERIFY_PROFILE) ?? 0) + 1)
       try {
         const spawned = await $.agent.spawn({

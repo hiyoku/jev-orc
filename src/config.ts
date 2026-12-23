@@ -30,6 +30,8 @@ export type Config = {
   efforts: Effort[]
   fallback: { model: Model; effort: Effort; agent: string }
   multiModel: boolean
+  // Routed agents alive at once; 0: no limit. Past it, an Agent call is refused until one finishes.
+  maxAgents: number
   // JEV sets the effort of the user's own prompts; the session model stays.
   mainEffort: boolean
   // Secret: never put in warnings, toasts, logs or the status line.
@@ -55,9 +57,6 @@ export type Price = { input: number; output: number; cacheRead: number; cacheWri
 export type LoadedConfig = { config: Config; warnings: Warning[] }
 
 // Fixed internals: once options, now the values almost nobody changed.
-// Agents alive past which no verifier starts.
-export const MAX_AGENTS = 8
-export const PARALLELISM = 4
 export const JEV_TIMEOUT_MS = 8000
 // ponytail: list prices; an option again if someone has negotiated prices
 // Anthropic's published prices for the current family (-5-5), US$ per MTok; cache write is the
@@ -77,6 +76,7 @@ const DEFAULTS = {
   maxModel: 'opus',
   maxEffort: 'xhigh',
   multiModel: false,
+  maxAgents: 0,
   mainEffort: false,
   logLevel: 'info',
   compareModel: 'auto',
@@ -99,6 +99,14 @@ export function loadConfig(options: PluginOptions): LoadedConfig {
   }
   const boolean = (field: string, fallback: boolean) => (typeof options[field] === 'boolean' ? (options[field] as boolean) : fallback)
 
+  const count = (field: string, fallback: number): number => {
+    const value = options[field]
+    if (value === undefined) return fallback
+    if (Number.isInteger(value) && (value as number) >= 0) return value as number
+    warnings.push(warning('invalid', field, String(value), String(fallback)))
+    return fallback
+  }
+
   const maxModel = oneOf('maxModel', MODELS, DEFAULTS.maxModel)
   const maxEffort = oneOf('maxEffort', EFFORTS, DEFAULTS.maxEffort)
   const key = options.typesafeApiKey
@@ -113,6 +121,7 @@ export function loadConfig(options: PluginOptions): LoadedConfig {
     efforts: EFFORTS.slice(0, EFFORTS.indexOf(maxEffort) + 1),
     fallback: { model: atMost(MODELS, FALLBACK.model, maxModel), effort: atMost(EFFORTS, FALLBACK.effort, maxEffort), agent: FALLBACK.agent },
     multiModel: boolean('multiModel', DEFAULTS.multiModel),
+    maxAgents: count('maxAgents', DEFAULTS.maxAgents),
     mainEffort: boolean('mainEffort', DEFAULTS.mainEffort),
     apiKey: (typeof key === 'string' && key.trim()) || undefined,
     endpoint: isHttps ? endpoint : DEFAULTS.endpoint,
