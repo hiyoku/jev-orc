@@ -16,7 +16,6 @@ const test: typeof baseTest = ((name: string, a: any, b?: any) =>
 
 const KEY = 'sk-test'
 const HOME = '/home/u'
-const TIMEOUT_MS = 8000
 const START = { cwd: '/work', surface: null, isInteractive: false }
 // Read-only, low complexity, low deliberation: haiku + low + t-read.
 const READ_ONLY = {
@@ -36,6 +35,8 @@ type JevBody = { state: JevState }
 type World = {
   env?: Record<string, string>
   jev?: (body: JevBody) => Promise<unknown> | unknown
+  // JEV never answers
+  isSilent?: boolean
   unregistered?: string
   // false: the plugin loads without session.start, as after a reload (an option change)
   start?: boolean
@@ -90,6 +91,11 @@ async function world($: Engine, on: On, opts: World = {}) {
     const body = JSON.parse(e.init?.body ?? '{}') as JevBody
     bodies.push(body)
     auths.push(e.init?.headers?.Authorization)
+    if (opts.isSilent) {
+      // As the host does: the request is cancelled at its own timeout.
+      await clock.sleep(e.init!.timeoutMs!)
+      throw new Error('cancelled')
+    }
     const answers = await (opts.jev ?? (() => READ_ONLY))(body)
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ model: 'jev-test', answers }) } }
   })
@@ -113,6 +119,11 @@ async function world($: Engine, on: On, opts: World = {}) {
 const agent = (id: string, extra: Partial<Agent> = {}): Agent => ({
   tool_use_id: id, description: 'read file', prompt: 'read README', subagent_type: 'general-purpose', ...extra,
 })
+
+// Past the four attempts and the three pauses between them.
+const outlast = async (clock: { advance: (ms: number) => Promise<void> }) => {
+  for (let i = 0; i < 7; i++) await clock.advance(5000)
+}
 
 const callAgent = ($: Engine, a: Agent) => $.tool.call({ tool: 'Agent', ...a } as never)
 
@@ -142,9 +153,9 @@ test('spawn without a decision is untouched', async ($, on) => {
 })
 
 test('JEV timeout falls back, with fallbackEffort', async ($, on) => {
-  const w = await world($, on, { jev: () => new Promise(() => {}) })
+  const w = await world($, on, { isSilent: true })
   const call = callAgent($, agent('slow'))
-  await w.clock.advance(TIMEOUT_MS)
+  await outlast(w.clock)
   await call
   expect(w.tools[0].effort).toBe('medium')
   expect(w.spawns[0].model).toBe('sonnet')
@@ -195,7 +206,9 @@ test('the key option wins over the environment and never leaks', { options: { ty
 
 test('the key option never leaks on a failed call', { options: { typesafeApiKey: OPTION_KEY, logLevel: 'debug' } }, async ($, on) => {
   const w = await world($, on, { jev: () => { throw new Error(`echo ${OPTION_KEY}`) } })
-  await callAgent($, agent('o2'))
+  const call = callAgent($, agent('o2'))
+  await outlast(w.clock)
+  await call
   expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
   const seen = JSON.stringify({ toasts: w.toasts, statuses: w.statuses, files: [...w.files], spawns: w.spawns, tools: w.tools, state: [...w.state] })
   expect(seen.includes(OPTION_KEY)).toBe(false)
@@ -203,7 +216,9 @@ test('the key option never leaks on a failed call', { options: { typesafeApiKey:
 
 test('pt-BR: the missing-key toast is Portuguese and the key option still never leaks', { options: { language: 'pt-BR', typesafeApiKey: OPTION_KEY, logLevel: 'debug' } }, async ($, on) => {
   const w = await world($, on, { jev: () => { throw new Error(`echo ${OPTION_KEY}`) } })
-  await callAgent($, agent('o3'))
+  const call = callAgent($, agent('o3'))
+  await outlast(w.clock)
+  await call
   expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
   expect(w.statuses.at(-1)).toContain('fallback')
   const seen = JSON.stringify({ toasts: w.toasts, statuses: w.statuses, files: [...w.files], spawns: w.spawns, tools: w.tools, state: [...w.state] })
@@ -378,9 +393,9 @@ test('one log line per routed spawn, and the status names the routing', async ($
 })
 
 test('fallback logs the error kind and never the key', async ($, on) => {
-  const w = await world($, on, { jev: () => new Promise(() => {}) })
+  const w = await world($, on, { isSilent: true })
   const call = callAgent($, agent('slow'))
-  await w.clock.advance(TIMEOUT_MS)
+  await outlast(w.clock)
   await call
   await settle()
   expect(w.logLines()[0]).toMatchObject({ outcome: 'fallback', error: 'timeout', models: ['sonnet'], effort: 'medium' })

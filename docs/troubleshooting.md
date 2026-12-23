@@ -24,12 +24,12 @@ tail -n 20 ~/.claude/jev-orchestrator/decisions.jsonl | jq -c 'select(.outcome==
 | `error` | Cause |
 |---|---|
 | `missing_key` | `typesafeApiKey` option empty (`/plugin` → Installed → jev-orchestrator → Configure options) and `TYPESAFE_API_KEY`/`JEV_API_KEY` missing from the `claude` environment |
-| `timeout` | JEV did not answer within 8 s |
+| `timeout` | JEV did not answer within 5 s, in any of the 4 attempts |
 | `network` | network failure or wrong `jevEndpoint` |
 | `http_<status>` | HTTP error response (e.g., `http_401`: invalid key) |
 | `bad_payload` | JEV response outside the expected format |
 
-`http_429` is JEV's rate limit, which a large burst of agents can reach: set `maxAgents` to run fewer at once.
+`http_429` is JEV's rate limit, which a large burst of agents can reach even with the retries: set `maxAgents` to run fewer at once.
 
 Fallback lines with no `error` and `maxAgents` or `parallelism` in `reasons` come from 0.4.1 and older, which had fixed limits.
 

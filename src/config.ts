@@ -57,7 +57,13 @@ export type Price = { input: number; output: number; cacheRead: number; cacheWri
 export type LoadedConfig = { config: Config; warnings: Warning[] }
 
 // Fixed internals: once options, now the values almost nobody changed.
-export const JEV_TIMEOUT_MS = 8000
+// One JEV attempt. The host cancels the request, so the wait costs the hook's budget nothing.
+export const JEV_TIMEOUT_MS = 5000
+// After the first attempt. The pauses between them follow the TypeSafe SDK: 500 ms, doubled each time.
+export const JEV_RETRIES = 3
+export const JEV_BACKOFF_MS = 500
+// The pauses are paid from the hook's budget: no retry starts past this many ms of them.
+export const JEV_MAX_PAUSE_MS = 8000
 // ponytail: list prices; an option again if someone has negotiated prices
 // Anthropic's published prices for the current family (-5-5), US$ per MTok; cache write is the
 // 5-minute TTL (1.25x input) and haiku's cache read is the documented 0.1x of its input.

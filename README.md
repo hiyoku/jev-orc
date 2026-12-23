@@ -82,7 +82,7 @@ flowchart LR
   the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. The
   reviewer always gets shell, and `[jev] NN implementer: ...` always gets edit and shell. This is not a sandbox: a profile with shell can still write files.
 - Fail-open: the MOD denies a spawn only past your own `maxAgents`. If JEV fails (missing key, timeout, network, `http_*`),
-  the spawn proceeds on sonnet · medium (capped by `maxModel`/`maxEffort`) and the reason goes to the log.
+  after up to 3 retries where one can help, the spawn proceeds on sonnet · medium (capped by `maxModel`/`maxEffort`) and the reason goes to the log.
 
 ## JEV key
 

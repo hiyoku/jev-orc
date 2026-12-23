@@ -1,5 +1,5 @@
 import type { CoreEngineInterface } from 'claude-code'
-import { JEV_TIMEOUT_MS, type Config } from '../config'
+import { JEV_BACKOFF_MS, JEV_MAX_PAUSE_MS, JEV_RETRIES, JEV_TIMEOUT_MS, type Config } from '../config'
 import type { JevAnswers } from './answers'
 import { questions } from './questions'
 import type { JevState } from './state'
@@ -8,7 +8,7 @@ export type JevErrorKind = 'missing_key' | 'timeout' | 'network' | 'bad_payload'
 
 // Messages are fixed text: never built from the key, headers or response body.
 export class JevError extends Error {
-  constructor(readonly kind: JevErrorKind) {
+  constructor(readonly kind: JevErrorKind, readonly retryAfterMs = 0) {
     super(`jev: ${kind}`)
   }
 }
@@ -22,6 +22,13 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 export type JevReply = { answers: JevAnswers; model?: string }
 
 const MODEL_CHARS = 64
+
+// What the TypeSafe SDK retries. A wrong key or a malformed answer would only fail again.
+const RETRYABLE = /^(timeout|network|http_(408|429|5\d\d))$/
+
+// The API's own wait, when it names one in milliseconds or seconds; 0 for none or a date.
+const retryAfter = (headers: Record<string, string>) =>
+  Number(headers['retry-after-ms'] ?? Number(headers['retry-after']) * 1000) || 0
 
 // Pinned, not `jev-latest`: the alias moves, and the cuts in policy.ts read this version's numbers. OpenRouter lists the same one under its own ID.
 const modelFor = (endpoint: string) => (/^https:\/\/openrouter\.ai\//i.test(endpoint) ? 'typesafe/jev-1.14' : 'jev-1.14.0')
@@ -58,13 +65,33 @@ export async function askJev(
   const key = config.apiKey || (await $.env.get('TYPESAFE_API_KEY'))?.trim() || (await $.env.get('JEV_API_KEY'))?.trim()
   if (!key) throw new JevError('missing_key')
 
-  const req = $.http.fetch(config.endpoint, {
+  const init = {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: modelFor(config.endpoint), state, questions }),
-  }).catch(() => { throw new JevError('network') })
-  const timeout = $.clock.sleep(JEV_TIMEOUT_MS).then(() => { throw new JevError('timeout') })
-  const res = await Promise.race([req, timeout])
-  if (!res.ok) throw new JevError(`http_${res.status}`)
-  return parse(res.text)
+    timeoutMs: JEV_TIMEOUT_MS,
+  }
+  const attempt = async () => {
+    const startedAt = await $.clock.now()
+    const res = await $.http.fetch(config.endpoint, init).catch(async () => {
+      // The host rejects both alike: the time it took tells them apart.
+      throw new JevError((await $.clock.now()) - startedAt >= JEV_TIMEOUT_MS ? 'timeout' : 'network')
+    })
+    if (!res.ok) throw new JevError(`http_${res.status}`, retryAfter(res.headers))
+    return parse(res.text)
+  }
+
+  let paused = 0
+  for (let retry = 0; ; retry++) {
+    try {
+      return await attempt()
+    } catch (err) {
+      if (!(err instanceof JevError) || !RETRYABLE.test(err.kind) || retry === JEV_RETRIES) throw err
+      // Up to a quarter less, so a burst refused together does not come back together.
+      const pause = Math.max(JEV_BACKOFF_MS * 2 ** retry * (1 - Math.random() / 4), err.retryAfterMs)
+      paused += pause
+      if (paused > JEV_MAX_PAUSE_MS) throw err
+      await $.clock.sleep(pause)
+    }
+  }
 }

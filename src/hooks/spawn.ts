@@ -64,7 +64,7 @@ const jevIo = ($: EngineInterface) =>
   ({
     env: { get: (name: string) => (name === 'JEV_API_KEY' ? $.env.get('JEV_API_KEY') : $.env.get('TYPESAFE_API_KEY')) },
     http: { fetch: (url: string, init?: HttpInit) => $.http.fetch(url, init) },
-    clock: { sleep: (ms: number) => $.clock.sleep(ms) },
+    clock: { now: () => $.clock.now(), sleep: (ms: number) => $.clock.sleep(ms) },
   }) as JevIo
 
 // The host follows $ only within this file, so the log gets literal calls, not $ itself.
@@ -129,7 +129,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     if (routedIds.size > ROUTED_IDS_CAP) routedIds.delete(routedIds.values().next().value!)
   }
 
-  // mainEffort: one JEV call per typed prompt; the turn waits for it (up to JEV_TIMEOUT_MS).
+  // mainEffort: one JEV call per typed prompt; the turn waits for it, retries included.
   // ponytail: no semaphore, the main loop runs one turn at a time
   on('turn.start', async ($, e, next) => {
     await ready($, session)

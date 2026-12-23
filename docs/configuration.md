@@ -31,7 +31,8 @@ No longer options; changed in `src/config.ts` if ever needed.
 
 | Value | Fixed at |
 |---|---|
-| JEV timeout | 8000 ms (the hook has 10 s) |
+| JEV timeout | 5000 ms for each attempt |
+| JEV retries | 3, after a timeout, a network failure, or HTTP 408, 429 and 5xx; pauses of 0.5, 1 and 2 s, or what `Retry-After` asks, up to 8 s in all. Then the fallback, after about 24 s at worst |
 | Fallback when JEV fails | `sonnet` · `medium` · every tool group, capped by `maxModel`/`maxEffort` |
 | Prices (US$/MTok, input/output/cache read/cache write) | haiku 0.1/0.5/0.01/0.125 · sonnet 2/10/0.2/2.5 · opus 4/20/0.2/5 |
 

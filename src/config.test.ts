@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { STRINGS, formatWarning } from './i18n'
-import { HOOK_BUDGET_MS, JEV_TIMEOUT_MS, loadConfig } from './config'
+import { HOOK_BUDGET_MS, JEV_MAX_PAUSE_MS, loadConfig } from './config'
 
 test('defaults', () => {
   const { config, warnings } = loadConfig({})
@@ -54,8 +54,8 @@ test('jevEndpoint: https only; OpenRouter works, plain http falls back with a wa
   expect(warnings).toHaveLength(1)
 })
 
-test('the JEV timeout leaves the hook a second of its budget', () => {
-  expect(JEV_TIMEOUT_MS).toBeLessThanOrEqual(HOOK_BUDGET_MS - 1000)
+test('the pauses between JEV attempts leave the hook a second of its budget', () => {
+  expect(JEV_MAX_PAUSE_MS).toBeLessThanOrEqual(HOOK_BUDGET_MS - 1000)
 })
 
 test('agentScope defaults to builtin, accepts all, and falls back with a warning', () => {
