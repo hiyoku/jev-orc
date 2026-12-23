@@ -367,6 +367,22 @@ test('maxAgents: a burst starts only that many, and an agent that ends, even abo
   expect(w.spawns.at(-1)!.subagentType).toBe('jev-orchestrator:t-read')
 })
 
+test('maxAgents: a /clear frees the slots of agents that never reported their end', { options: { maxAgents: 1 } }, async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  const w = await world($, on)
+  await callAgent($, agent('old'))
+  await $.session.end({ reason: 'clear', sessionId: 's', resume: 's' } as never)
+  await callAgent($, agent('new'))
+  expect(w.spawns.at(-1)!.tool_use_id).toBe('new')
+})
+
+test("maxAgents never refuses a subagent's own spawn: it may hold the slot it would wait for", { options: { maxAgents: 1, agentScope: 'all' } }, async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('lead', { subagent_type: 'mine:lead' }))
+  await $.tool.call({ tool: 'Agent', ...agent('child'), agentId: 'a-lead' } as never)
+  expect(w.spawns.at(-1)!.tool_use_id).toBe('child')
+})
+
 test('maxAgents leaves the spawns the plugin does not route alone', { options: { maxAgents: 1 } }, async ($, on) => {
   const w = await world($, on)
   await callAgent($, agent('one'))
@@ -620,6 +636,13 @@ test('mainEffort: JEV sets the main turn effort only, until the turn completes',
   expect(w.statuses.at(-1)).toMatch(/ — high$/)
   expect(w.statuses).toContain('jev ON · prompt·low — low')
   expect(w.files.get(`${HOME}/${LOG_PATH}`)).toContain('"outcome":"main"')
+})
+
+test("mainEffort: a subagent's start is no typed prompt, so JEV is not asked", { options: { mainEffort: true } }, async ($, on) => {
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  const w = await world($, on)
+  await $.turn.start({ text: 'You are the REVIEWER', turnId: 'sub', agentId: 'a-1' })
+  expect(w.bodies).toHaveLength(0)
 })
 
 test('mainEffort: after a /clear the first prompt goes without the old answer', { options: { mainEffort: true } }, async ($, on) => {

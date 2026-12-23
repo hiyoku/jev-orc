@@ -64,7 +64,7 @@ const jevIo = ($: EngineInterface) =>
   ({
     env: { get: (name: string) => (name === 'JEV_API_KEY' ? $.env.get('JEV_API_KEY') : $.env.get('TYPESAFE_API_KEY')) },
     http: { fetch: (url: string, init?: HttpInit) => $.http.fetch(url, init) },
-    clock: { now: () => $.clock.now(), sleep: (ms: number) => $.clock.sleep(ms) },
+    clock: { now: () => $.clock.now(), sleep: (ms: number, options?: { signal?: AbortSignal }) => $.clock.sleep(ms, options) },
   }) as JevIo
 
 // The host follows $ only within this file, so the log gets literal calls, not $ itself.
@@ -130,14 +130,14 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   }
 
   // mainEffort: one JEV call per typed prompt; the turn waits for it, retries included.
-  // ponytail: no semaphore, the main loop runs one turn at a time
+  // A subagent's turn starts here too: its Agent call was already routed.
   on('turn.start', async ($, e, next) => {
     await ready($, session)
-    if (!config.mainEffort || config.mode !== 'auto' || !e.text.trim()) return next(e)
+    if (e.agentId !== undefined || !config.mainEffort || config.mode !== 'auto' || !e.text.trim()) return next(e)
     const task = mainState(e.text, lastAnswer)
     const entry = { tool_use_id: e.turnId, description: e.text.slice(0, 80), models: [] }
     try {
-      const { answers, model } = await askJev(jevIo($), task, config)
+      const { answers, model } = await askJev(jevIo($), task, config, next.signal)
       const effort = desiredEffort(answers)
       mainEfforts.set(e.turnId, effort)
       const reasons = [`effort ${effort}: median deliberation ${effort}`]
@@ -202,7 +202,8 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       routedIds.has(e.tool_use_id)
     if (untouched) return next(e)
     const description = e.description.replace(MARKER, '')
-    if (isFull()) {
+    // A subagent's own spawn is never refused: it would wait for a slot that it may be holding itself.
+    if (e.agentId === undefined && isFull()) {
       logTo($, session, config.logLevel, warned, { tool_use_id: e.tool_use_id, description, outcome: 'skip', models: [], reasons: ['maxAgents'] })
       return { deny: limitMessage(config.maxAgents) }
     }
@@ -218,7 +219,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     try {
       const task = agentState(e.prompt, type, hintFor(type, offered.get(type), config.agentHints), description)
       asked = task
-      ;({ answers, model: jevModel } = await askJev(jevIo($), task, config))
+      ;({ answers, model: jevModel } = await askJev(jevIo($), task, config, next.signal))
       const decision = decide(answers, config, description)
       routed = { model: decision.models[0], verifier: decision.models[1], effort: decision.effort, profile: profileFor(decision), reasons: decision.reasons }
     } catch (err) {
@@ -274,8 +275,13 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     return spawned
   })
 
-  // A /clear or a resume starts another conversation: its first prompt follows no answer.
-  on('session.end', (_$, e, next) => ((lastAnswer = undefined), next(e)))
+  // A /clear or a resume starts another conversation: its first prompt follows no answer, and an
+  // agent of the old one that never reported its end must not hold a slot.
+  on('session.end', (_$, e, next) => {
+    lastAnswer = undefined
+    active.clear()
+    return next(e)
+  })
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
@@ -298,6 +304,8 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     const verify = async ({ tool_use_id, prompt, verifier, description }: Verification, answer: string) => {
       if (!registered.has(VERIFY_PROFILE)) return $.ui.toast(text.s.toastVerifierProfile(VERIFY_PROFILE))
       if (isFull()) return $.ui.toast(text.s.toastVerifierMax)
+      const slot = `verify:${tool_use_id}`
+      reserved.add(slot)
       dispatching.set(VERIFY_PROFILE, (dispatching.get(VERIFY_PROFILE) ?? 0) + 1)
       try {
         const spawned = await $.agent.spawn({
@@ -313,6 +321,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
         }
         logTo($, session, config.logLevel, warned, { tool_use_id, description, outcome: 'verifier', models: [verifier], profile: VERIFY_PROFILE, reasons: [] })
       } finally {
+        reserved.delete(slot)
         dispatching.set(VERIFY_PROFILE, dispatching.get(VERIFY_PROFILE)! - 1)
       }
     }

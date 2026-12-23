@@ -26,7 +26,7 @@ const parsed = {
 // Plain fake `$`: the host refuses `$.env/http/clock` calls from modules that the plugin's
 // hooks don't import (it scans for them), so askJev is tested through a structural fake.
 // Its clock moves only by the pauses slept and by `late()`, a request that ran into its timeout.
-function setup(env: Record<string, string>, res: () => Promise<unknown> | unknown, cfg = config) {
+function setup(env: Record<string, string>, res: () => Promise<unknown> | unknown, cfg = config, onPause?: () => void) {
   const calls: { url: string; init?: { headers?: Record<string, string>; body?: string; method?: string } }[] = []
   const pauses: number[] = []
   let now = 0
@@ -39,10 +39,10 @@ function setup(env: Record<string, string>, res: () => Promise<unknown> | unknow
         return { status: r.status, ok: r.status < 300, headers: r.headers ?? {}, text: r.text }
       },
     },
-    clock: { now: async () => now, sleep: async (ms: number) => { pauses.push(ms); now += ms } },
+    clock: { now: async () => now, sleep: async (ms: number, o?: { signal?: AbortSignal }) => { pauses.push(ms); onPause?.(); if (o?.signal?.aborted) throw new Error('aborted'); now += ms } },
   } as unknown as Parameters<typeof askJev>[0]
-  const run = async () => {
-    try { return { ok: await askJev($, task, cfg) } } catch (e) { return { err: e as JevError } }
+  const run = async (signal?: AbortSignal) => {
+    try { return { ok: await askJev($, task, cfg, signal) } } catch (e) { return { err: e as JevError } }
   }
   const late = () => { now += JEV_TIMEOUT_MS; throw new Error('cancelled') }
   return { run, calls, pauses, late }
@@ -146,6 +146,27 @@ test('after the last retry the error of that attempt stands', async () => {
   expect(calls).toHaveLength(4)
   const offline = setup({ TYPESAFE_API_KEY: KEY }, () => { throw new Error('offline') })
   expect((await offline.run()).err?.kind).toBe('network')
+})
+
+test('an interruption ends the attempts, with the last error', async () => {
+  const stop = new AbortController()
+  const { run, calls } = setup({ TYPESAFE_API_KEY: KEY }, () => (stop.abort(), { status: 500, text: '' }))
+  expect((await run(stop.signal)).err?.kind).toBe('http_500')
+  expect(calls).toHaveLength(1)
+})
+
+test('an interruption during a pause ends the attempts, with the last error', async () => {
+  const stop = new AbortController()
+  const { run, calls } = setup({ TYPESAFE_API_KEY: KEY }, () => ({ status: 429, text: '' }), config, () => stop.abort())
+  expect((await run(stop.signal)).err?.kind).toBe('http_429')
+  expect(calls).toHaveLength(1)
+})
+
+test('a redirect is not followed: the key stays with the configured endpoint', async () => {
+  const { run, calls } = setup({ TYPESAFE_API_KEY: KEY }, () => ({ status: 307, text: '', headers: { location: 'http://elsewhere.example' } }))
+  expect((await run()).err?.kind).toBe('http_307')
+  expect(calls).toHaveLength(1)
+  expect((calls[0].init as { redirect?: string }).redirect).toBe('manual')
 })
 
 test('what would only fail again is not retried', async () => {

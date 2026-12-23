@@ -117,6 +117,14 @@ test('multiModel off: no verifier', async ($, on) => {
   expect(w.spawns).toHaveLength(1)
 })
 
+test('a verifier being started already holds its slot', { options: { ...MULTI, maxAgents: 1 } }, async ($, on) => {
+  const w = await world($, on)
+  await w.call('p1')
+  await Promise.all([$.turn.complete({ ...done, agentId: 'a1', answer: 'x' }), w.call('p2')])
+  await tick()
+  expect(w.spawns.map((s) => s.description)).toEqual([expect.any(String), expect.stringContaining('verify:')])
+})
+
 test('agent limit full: the verifier is not spawned', { options: { ...MULTI, maxAgents: 1 } }, async ($, on) => {
   const w = await world($, on)
   await w.call('p1')

@@ -17,7 +17,7 @@ Adjust via `/config` (row `jev-orchestrator.<field>`) or `pluginConfigs["jev-orc
 | `maxEffort` | string | `xhigh` | `low`..`max` | the highest effort JEV may pick, for subagents and (`mainEffort`) your prompts |
 | `mainEffort` | boolean | `false` | | JEV sets the effort of your own prompts; the session model stays. Sends JEV your prompt and the agent's last reply |
 | `multiModel` | boolean | `false` | | a second, stronger model reviews hard tasks JEV is unsure about (verifier) |
-| `maxAgents` | number | `0` | whole number, 0 or more | how many routed agents may run at the same time; `0`: no limit. Past it the spawn is refused and Claude is told to wait for one to finish. Only the agents the plugin routes count (see `mode` and `agentScope`) |
+| `maxAgents` | number | `0` | whole number, 0 or more | how many routed agents may run at the same time; `0`: no limit. Past it the spawn is refused and Claude is told to wait for one to finish. Only the agents the plugin routes count (see `mode` and `agentScope`), and a spawn made by a subagent counts but is never refused |
 | `compareModel` | string | `auto` | `auto`, `haiku`, `sonnet`, `opus`, `fable` | model the status line prices the routed tokens against; auto: the model of your session. Only the status line changes, not the routing |
 | `statusStyle` | string | `nerd` | `nerd`, `plain` | nerd: Nerd Font icons and `│` separators (needs a Nerd Font in the terminal); plain: text only, the previous format |
 | `showStatus` | boolean | `true` | | draw the JEV status line; off: no line, the mode and the savings stay in the plugin state (`$.state` keys `mode`, `total`, `key`) for another plugin to draw |

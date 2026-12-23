@@ -61,6 +61,8 @@ export async function askJev(
   $: JevDollar,
   state: JevState,
   config: Pick<Config, 'apiKey' | 'endpoint'>,
+  // Aborted when the user interrupts: the attempt in flight ends on its own, no other starts.
+  signal?: AbortSignal,
 ): Promise<JevReply> {
   const key = config.apiKey || (await $.env.get('TYPESAFE_API_KEY'))?.trim() || (await $.env.get('JEV_API_KEY'))?.trim()
   if (!key) throw new JevError('missing_key')
@@ -70,6 +72,8 @@ export async function askJev(
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: modelFor(config.endpoint), state, questions }),
     timeoutMs: JEV_TIMEOUT_MS,
+    // The body and the key go to the configured https URL and nowhere it points to.
+    redirect: 'manual' as const,
   }
   const attempt = async () => {
     const startedAt = await $.clock.now()
@@ -91,7 +95,7 @@ export async function askJev(
       const pause = Math.max(JEV_BACKOFF_MS * 2 ** retry * (1 - Math.random() / 4), err.retryAfterMs)
       paused += pause
       if (paused > JEV_MAX_PAUSE_MS) throw err
-      await $.clock.sleep(pause)
+      await $.clock.sleep(pause, { signal }).catch(() => { throw err })
     }
   }
 }
