@@ -81,7 +81,7 @@ flowchart LR
 - A routed spawn described as `[jev] NN planner: ...` or `[jev] NN reviewer: ...` gets a profile without
   the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. The
   reviewer always gets shell, and `[jev] NN implementer: ...` always gets edit and shell. This is not a sandbox: a profile with shell can still write files.
-- Fail-open: the MOD never denies a spawn. If JEV fails (missing key, timeout, network, `http_*`),
+- Fail-open: the MOD denies a spawn only past your own `maxAgents`. If JEV fails (missing key, timeout, network, `http_*`),
   the spawn proceeds on sonnet · medium (capped by `maxModel`/`maxEffort`) and the reason goes to the log.
 
 ## JEV key

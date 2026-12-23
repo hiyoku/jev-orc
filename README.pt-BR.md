@@ -81,7 +81,7 @@ flowchart LR
 - Um spawn roteado com a descrição `[jev] NN planner: ...` ou `[jev] NN reviewer: ...` recebe um perfil
   sem as tools de edição (Edit, Write, NotebookEdit), seja qual for a resposta do JEV e também no
   fallback. O revisor sempre recebe o shell, e `[jev] NN implementer: ...` sempre recebe edição e shell. Isso não é um sandbox: um perfil com shell ainda consegue escrever arquivos.
-- Fail-open: o MOD nunca nega um spawn. Se o JEV falha (chave ausente, timeout, rede, `http_*`), o
+- Fail-open: o MOD só nega um spawn acima do seu próprio `maxAgents`. Se o JEV falha (chave ausente, timeout, rede, `http_*`), o
   spawn segue em sonnet · medium (limitado por `maxModel`/`maxEffort`) e o motivo vai para o log.
 
 ## Chave do JEV
