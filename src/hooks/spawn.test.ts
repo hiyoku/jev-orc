@@ -2,7 +2,6 @@ import type { AgentSpawnInput, On } from 'claude-code'
 import { expect, mock, test as baseTest, type Engine } from 'claude-code/testing'
 import { FALLBACK_PROFILE } from '../agents/profiles'
 import { LOG_PATH } from '../log'
-import { MAX_AGENTS, PARALLELISM } from '../config'
 import { STRINGS } from '../i18n'
 import { TOTAL_KEY } from '../savings'
 import { HISTORY_KEY, type HistoryEntry } from '../history'
@@ -17,7 +16,6 @@ const test: typeof baseTest = ((name: string, a: any, b?: any) =>
 
 const KEY = 'sk-test'
 const HOME = '/home/u'
-const TIMEOUT_MS = 8000
 const START = { cwd: '/work', surface: null, isInteractive: false }
 // Read-only, low complexity, low deliberation: haiku + low + t-read.
 const READ_ONLY = {
@@ -37,6 +35,8 @@ type JevBody = { state: JevState }
 type World = {
   env?: Record<string, string>
   jev?: (body: JevBody) => Promise<unknown> | unknown
+  // JEV never answers
+  isSilent?: boolean
   unregistered?: string
   // false: the plugin loads without session.start, as after a reload (an option change)
   start?: boolean
@@ -91,6 +91,11 @@ async function world($: Engine, on: On, opts: World = {}) {
     const body = JSON.parse(e.init?.body ?? '{}') as JevBody
     bodies.push(body)
     auths.push(e.init?.headers?.Authorization)
+    if (opts.isSilent) {
+      // As the host does: the request is cancelled at its own timeout.
+      await clock.sleep(e.init!.timeoutMs!)
+      throw new Error('cancelled')
+    }
     const answers = await (opts.jev ?? (() => READ_ONLY))(body)
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ model: 'jev-test', answers }) } }
   })
@@ -114,6 +119,11 @@ async function world($: Engine, on: On, opts: World = {}) {
 const agent = (id: string, extra: Partial<Agent> = {}): Agent => ({
   tool_use_id: id, description: 'read file', prompt: 'read README', subagent_type: 'general-purpose', ...extra,
 })
+
+// Past the four attempts and the three pauses between them.
+const outlast = async (clock: { advance: (ms: number) => Promise<void> }) => {
+  for (let i = 0; i < 7; i++) await clock.advance(5000)
+}
 
 const callAgent = ($: Engine, a: Agent) => $.tool.call({ tool: 'Agent', ...a } as never)
 
@@ -143,9 +153,9 @@ test('spawn without a decision is untouched', async ($, on) => {
 })
 
 test('JEV timeout falls back, with fallbackEffort', async ($, on) => {
-  const w = await world($, on, { jev: () => new Promise(() => {}) })
+  const w = await world($, on, { isSilent: true })
   const call = callAgent($, agent('slow'))
-  await w.clock.advance(TIMEOUT_MS)
+  await outlast(w.clock)
   await call
   expect(w.tools[0].effort).toBe('medium')
   expect(w.spawns[0].model).toBe('sonnet')
@@ -196,7 +206,9 @@ test('the key option wins over the environment and never leaks', { options: { ty
 
 test('the key option never leaks on a failed call', { options: { typesafeApiKey: OPTION_KEY, logLevel: 'debug' } }, async ($, on) => {
   const w = await world($, on, { jev: () => { throw new Error(`echo ${OPTION_KEY}`) } })
-  await callAgent($, agent('o2'))
+  const call = callAgent($, agent('o2'))
+  await outlast(w.clock)
+  await call
   expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
   const seen = JSON.stringify({ toasts: w.toasts, statuses: w.statuses, files: [...w.files], spawns: w.spawns, tools: w.tools, state: [...w.state] })
   expect(seen.includes(OPTION_KEY)).toBe(false)
@@ -204,7 +216,9 @@ test('the key option never leaks on a failed call', { options: { typesafeApiKey:
 
 test('pt-BR: the missing-key toast is Portuguese and the key option still never leaks', { options: { language: 'pt-BR', typesafeApiKey: OPTION_KEY, logLevel: 'debug' } }, async ($, on) => {
   const w = await world($, on, { jev: () => { throw new Error(`echo ${OPTION_KEY}`) } })
-  await callAgent($, agent('o3'))
+  const call = callAgent($, agent('o3'))
+  await outlast(w.clock)
+  await call
   expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
   expect(w.statuses.at(-1)).toContain('fallback')
   const seen = JSON.stringify({ toasts: w.toasts, statuses: w.statuses, files: [...w.files], spawns: w.spawns, tools: w.tools, state: [...w.state] })
@@ -322,21 +336,11 @@ test('a repeated tool_use_id is routed once', async ($, on) => {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
 
-test('MAX_AGENTS parallel spawns: right decisions, at most PARALLELISM JEV calls in flight', async ($, on) => {
-  let inFlight = 0
-  let peak = 0
-  const w = await world($, on, {
-    jev: async (body) => {
-      peak = Math.max(peak, ++inFlight)
-      await tick()
-      inFlight--
-      return body.state.tarefa === 'edit' ? WRITES : READ_ONLY
-    },
-  })
-  const ids = Array.from({ length: MAX_AGENTS }, (_, i) => `p${i}`)
+test('no limit by default: a burst is routed whole, with the right decisions', async ($, on) => {
+  const w = await world($, on, { jev: async (body) => (await tick(), body.state.tarefa === 'edit' ? WRITES : READ_ONLY) })
+  const ids = Array.from({ length: 20 }, (_, i) => `p${i}`)
   await Promise.all(ids.map((id, i) => callAgent($, agent(id, { prompt: i % 2 ? 'edit' : 'read' }))))
-  expect(peak).toBe(PARALLELISM)
-  expect(w.bodies).toHaveLength(MAX_AGENTS)
+  expect(w.bodies).toHaveLength(ids.length)
   expect(new Set(w.registers).size).toBe(w.registers.length)
   for (const [i, id] of ids.entries()) {
     const spawn = w.spawns.find((s) => s.tool_use_id === id)!
@@ -345,45 +349,45 @@ test('MAX_AGENTS parallel spawns: right decisions, at most PARALLELISM JEV calls
   }
 })
 
-test('a queue wait that would overrun the hook budget falls back', async ($, on) => {
-  const w = await world($, on, { jev: () => new Promise(() => {}) })
-  const holders = Array.from({ length: PARALLELISM }, (_, i) => callAgent($, agent(`holder${i}`)))
-  const queued = callAgent($, agent('queued'))
-  await w.clock.advance(1500) // budget 10000 - JEV_TIMEOUT_MS 8000 - margin 500
-  await queued
-  expect(w.bodies).toHaveLength(PARALLELISM)
-  expect(w.spawns[0].tool_use_id).toBe('queued')
-  expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
-  await w.clock.advance(TIMEOUT_MS)
-  await Promise.all(holders)
-})
-
-test('the agent limit falls back until a routed agent completes', async ($, on) => {
-  const w = await world($, on)
-  for (let i = 0; i < MAX_AGENTS; i++) await callAgent($, agent(`m${i}`))
-  await callAgent($, agent('over'))
-  expect(w.bodies).toHaveLength(MAX_AGENTS)
-  expect(w.spawns.at(-1)!.subagentType).toBe(FALLBACK_PROFILE)
-  const done = { answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as const
-  await $.turn.complete({ ...done }) // the main loop's turn frees nothing
-  await callAgent($, agent('still'))
-  expect(w.bodies).toHaveLength(MAX_AGENTS)
-  for (const id of ['a-m0', 'a-over', 'a-still']) await $.turn.complete({ ...done, agentId: id })
+test('maxAgents: a burst starts only that many, and an agent that ends, even aborted, frees its slot', { options: { maxAgents: 2 } }, async ($, on) => {
+  const w = await world($, on, { jev: async () => (await tick(), READ_ONLY) })
+  const results = (await Promise.all(['b0', 'b1', 'b2'].map((id) => callAgent($, agent(id))))) as { deny?: string }[]
+  expect(results.map((r) => r.deny !== undefined)).toEqual([false, false, true])
+  expect(results[2].deny).toContain('2 agents are already running')
+  await settle()
+  expect(w.bodies).toHaveLength(2)
+  expect(w.spawns).toHaveLength(2)
+  expect(w.logLines().find((l) => l.tool_use_id === 'b2')).toMatchObject({ outcome: 'skip', reasons: ['maxAgents'] })
+  const done = { answer: '', durationMs: 1, turnId: 't' } as const
+  await $.turn.complete({ ...done, isAborted: false, reason: 'answer' }) // the main loop's turn frees nothing
+  expect(((await callAgent($, agent('still'))) as { deny?: string }).deny).toBeDefined()
+  await $.turn.complete({ ...done, isAborted: true, reason: 'aborted', agentId: 'a-b0' })
   await callAgent($, agent('again'))
-  expect(w.bodies).toHaveLength(MAX_AGENTS + 1)
+  expect(w.spawns.at(-1)!.tool_use_id).toBe('again')
   expect(w.spawns.at(-1)!.subagentType).toBe('jev-orchestrator:t-read')
 })
 
-test('a burst of Agent calls routes at most MAX_AGENTS, the rest falls back', async ($, on) => {
-  const w = await world($, on, { jev: async () => (await tick(), READ_ONLY) })
-  const ids = Array.from({ length: MAX_AGENTS + 3 }, (_, i) => `b${i}`)
-  await Promise.all(ids.map((id) => callAgent($, agent(id))))
-  await settle()
-  expect(w.bodies).toHaveLength(MAX_AGENTS)
-  expect(w.spawns.filter((s) => s.subagentType === 'jev-orchestrator:t-read')).toHaveLength(MAX_AGENTS)
-  const fallbacks = w.logLines().filter((l) => l.outcome === 'fallback')
-  expect(fallbacks).toHaveLength(3)
-  for (const l of fallbacks) expect(l.reasons).toEqual(['maxAgents'])
+test('maxAgents: a /clear frees the slots of agents that never reported their end', { options: { maxAgents: 1 } }, async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  const w = await world($, on)
+  await callAgent($, agent('old'))
+  await $.session.end({ reason: 'clear', sessionId: 's', resume: 's' } as never)
+  await callAgent($, agent('new'))
+  expect(w.spawns.at(-1)!.tool_use_id).toBe('new')
+})
+
+test("maxAgents never refuses a subagent's own spawn: it may hold the slot it would wait for", { options: { maxAgents: 1, agentScope: 'all' } }, async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('lead', { subagent_type: 'mine:lead' }))
+  await $.tool.call({ tool: 'Agent', ...agent('child'), agentId: 'a-lead' } as never)
+  expect(w.spawns.at(-1)!.tool_use_id).toBe('child')
+})
+
+test('maxAgents leaves the spawns the plugin does not route alone', { options: { maxAgents: 1 } }, async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('one'))
+  await callAgent($, agent('fork', { subagent_type: 'fork' }))
+  expect(w.spawns).toHaveLength(2)
 })
 
 // Decision log
@@ -405,9 +409,9 @@ test('one log line per routed spawn, and the status names the routing', async ($
 })
 
 test('fallback logs the error kind and never the key', async ($, on) => {
-  const w = await world($, on, { jev: () => new Promise(() => {}) })
+  const w = await world($, on, { isSilent: true })
   const call = callAgent($, agent('slow'))
-  await w.clock.advance(TIMEOUT_MS)
+  await outlast(w.clock)
   await call
   await settle()
   expect(w.logLines()[0]).toMatchObject({ outcome: 'fallback', error: 'timeout', models: ['sonnet'], effort: 'medium' })
@@ -632,6 +636,13 @@ test('mainEffort: JEV sets the main turn effort only, until the turn completes',
   expect(w.statuses.at(-1)).toMatch(/ — high$/)
   expect(w.statuses).toContain('jev ON · prompt·low — low')
   expect(w.files.get(`${HOME}/${LOG_PATH}`)).toContain('"outcome":"main"')
+})
+
+test("mainEffort: a subagent's start is no typed prompt, so JEV is not asked", { options: { mainEffort: true } }, async ($, on) => {
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  const w = await world($, on)
+  await $.turn.start({ text: 'You are the REVIEWER', turnId: 'sub', agentId: 'a-1' })
+  expect(w.bodies).toHaveLength(0)
 })
 
 test('mainEffort: after a /clear the first prompt goes without the old answer', { options: { mainEffort: true } }, async ($, on) => {

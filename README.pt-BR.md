@@ -81,8 +81,8 @@ flowchart LR
 - Um spawn roteado com a descrição `[jev] NN planner: ...` ou `[jev] NN reviewer: ...` recebe um perfil
   sem as tools de edição (Edit, Write, NotebookEdit), seja qual for a resposta do JEV e também no
   fallback. O revisor sempre recebe o shell, e `[jev] NN implementer: ...` sempre recebe edição e shell. Isso não é um sandbox: um perfil com shell ainda consegue escrever arquivos.
-- Fail-open: o MOD nunca nega um spawn. Se o JEV falha (chave ausente, timeout, rede, `http_*`), o
-  spawn segue em sonnet · medium (limitado por `maxModel`/`maxEffort`) e o motivo vai para o log.
+- Fail-open: o MOD só nega um spawn acima do seu próprio `maxAgents`. Se o JEV falha (chave ausente, timeout, rede, `http_*`),
+  após até 3 novas tentativas quando elas podem ajudar, o spawn segue em sonnet · medium (limitado por `maxModel`/`maxEffort`) e o motivo vai para o log.
 
 ## Chave do JEV
 
@@ -135,6 +135,9 @@ Todos os campos estão em [docs/configuration.pt-BR.md](docs/configuration.pt-BR
 escolher manualmente, desligue (`mode=off`) ou use `explicit` e chame sem o marcador `[jev]`.
 `maxModel`/`maxEffort` limitam o que o JEV pode escolher. O `maxEffort` também limita o effort dos
 seus próprios prompts (o agente principal) quando `mode` não é `off`, mesmo com `mainEffort` desligado.
+
+Os agentes rodam em paralelo sem limite. Para limitar quantos rodam ao mesmo tempo, defina `maxAgents`:
+acima dele o disparo é recusado, e o Claude espera um terminar antes de tentar de novo.
 
 ## Status line
 
@@ -216,8 +219,8 @@ Desligado por padrão (`mainEffort=false`). O roteamento acima vale só para sub
 prompts rodam no modelo da sessão com o seu effort. Ligado (e com `mode=auto`), cada prompt
 digitado passa antes pelo JEV e o effort vira o que o JEV escolheu (deliberation), limitado pela
 `maxEffort`. Como nos subagentes, é a mediana das chances que o JEV dá a cada nível, não a média. O JEV também lê a última resposta do agente, para julgar uma continuação curta ("sim", "explica melhor") pelo que ela retoma. O modelo nunca muda: trocá-lo no meio da conversa jogaria
-fora o cache do prompt. Custa uma chamada ao JEV, e até 8 s de espera, antes de cada
-prompt. A status line mostra `prompt·<effort>` e o log uma entrada com `"outcome":"main"`; sem o
+fora o cache do prompt. Custa uma chamada ao JEV antes de cada prompt, e até cerca de
+24 s de espera quando o JEV não responde (com as novas tentativas). A status line mostra `prompt·<effort>` e o log uma entrada com `"outcome":"main"`; sem o
 JEV, o prompt fica com o seu effort.
 
 ## Privacidade

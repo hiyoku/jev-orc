@@ -81,8 +81,8 @@ flowchart LR
 - A routed spawn described as `[jev] NN planner: ...` or `[jev] NN reviewer: ...` gets a profile without
   the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. The
   reviewer always gets shell, and `[jev] NN implementer: ...` always gets edit and shell. This is not a sandbox: a profile with shell can still write files.
-- Fail-open: the MOD never denies a spawn. If JEV fails (missing key, timeout, network, `http_*`),
-  the spawn proceeds on sonnet · medium (capped by `maxModel`/`maxEffort`) and the reason goes to the log.
+- Fail-open: the MOD denies a spawn only past your own `maxAgents`. If JEV fails (missing key, timeout, network, `http_*`),
+  after up to 3 retries where one can help, the spawn proceeds on sonnet · medium (capped by `maxModel`/`maxEffort`) and the reason goes to the log.
 
 ## JEV key
 
@@ -134,6 +134,9 @@ All fields are in [docs/configuration.md](docs/configuration.md).
 manually, turn it off (`mode=off`) or use `explicit` and call without the `[jev]` marker.
 `maxModel`/`maxEffort` cap what JEV may pick. `maxEffort` also caps the effort of your own
 prompts (the main agent) when `mode` is not `off`, even with `mainEffort` off.
+
+Agents run in parallel with no limit. To cap how many run at once, set `maxAgents`: past it a spawn
+is refused, and Claude waits for one to finish before trying again.
 
 ## Status line
 
@@ -214,7 +217,7 @@ calibrated yet; recalibration will be done with log data (user's decision).
 Off by default (`mainEffort=false`). The routing above applies to subagents only; your own prompts
 run on the session model with your effort. When on (and `mode=auto`), each typed prompt goes to
 JEV first and its effort becomes the one JEV picked (deliberation), capped by `maxEffort`. As for the subagents, that is the median of the chances JEV gives each level, not their average. JEV also reads the agent's last reply, so a short follow-up ("yes", "explain more") is judged by what it picks up. The model never changes: switching it mid-conversation would throw away the
-prompt cache. It costs one JEV call, and up to 8 s of wait, before each prompt. The
+prompt cache. It costs one JEV call before each prompt, and up to about 24 s of wait when JEV does not answer (retries included). The
 status line shows `prompt·<effort>` and the log an entry with `"outcome":"main"`; without JEV the
 prompt keeps your effort.
 

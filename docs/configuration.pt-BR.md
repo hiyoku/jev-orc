@@ -17,6 +17,7 @@ Ajuste por `/config` (linha `jev-orchestrator.<campo>`) ou `pluginConfigs["jev-o
 | `maxEffort` | string | `xhigh` | `low`..`max` | o maior effort que o JEV pode escolher, para subagentes e (`mainEffort`) os seus prompts |
 | `mainEffort` | boolean | `false` | | o JEV define o effort dos seus próprios prompts; o modelo da sessão fica. Envia ao JEV o seu prompt e a última resposta do agente |
 | `multiModel` | boolean | `false` | | um segundo modelo, mais forte, revisa tarefas difíceis em que o JEV está inseguro (verificador) |
+| `maxAgents` | number | `0` | número inteiro, 0 ou mais | quantos agentes roteados podem rodar ao mesmo tempo; `0`: sem limite. Acima dele, o disparo é recusado e o Claude recebe o aviso de esperar um terminar. Só contam os agentes que o plugin roteia (veja `mode` e `agentScope`), e um disparo feito por um subagente conta, mas nunca é recusado |
 | `compareModel` | string | `auto` | `auto`, `haiku`, `sonnet`, `opus`, `fable` | modelo contra o qual a status line precifica os tokens roteados; auto: o modelo da sua sessão. Muda só a status line, não o roteamento |
 | `statusStyle` | string | `nerd` | `nerd`, `plain` | nerd: ícones Nerd Font e separadores `│` (exige uma Nerd Font no terminal); plain: só texto, o formato anterior |
 | `showStatus` | boolean | `true` | | desenha a status line do JEV; off: nenhuma linha, o modo e a economia ficam no estado do plugin (chaves `mode`, `total`, `key` de `$.state`) para outro plugin desenhar |
@@ -30,9 +31,8 @@ Deixaram de ser opções; se um dia precisar, mude em `src/config.ts`.
 
 | Valor | Fixo em |
 |---|---|
-| Agents roteados ativos | no máximo 8; acima disso, fallback |
-| Consultas simultâneas ao JEV | 4 |
-| Timeout do JEV | 8000 ms (o hook tem 10 s) |
+| Timeout do JEV | 5000 ms por tentativa |
+| Novas tentativas do JEV | 3, após timeout, falha de rede ou HTTP 408, 429 e 5xx; pausas de 0,5, 1 e 2 s, ou o que o `Retry-After` pedir, até 8 s no total. Depois, o fallback, após cerca de 24 s no pior caso |
 | Fallback quando o JEV falha | `sonnet` · `medium` · todos os grupos de tools, limitado por `maxModel`/`maxEffort` |
 | Preços (US$/MTok, input/output/cache read/cache write) | haiku 0.1/0.5/0.01/0.125 · sonnet 2/10/0.2/2.5 · opus 4/20/0.2/5 |
 

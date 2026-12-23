@@ -1,6 +1,6 @@
 import type { AgentSpawnInput, On } from 'claude-code'
 import { expect, mock, test, type Engine } from 'claude-code/testing'
-import { loadConfig, MAX_AGENTS } from '../config'
+import { loadConfig } from '../config'
 import { decide } from '../domain/policy'
 import type { JevAnswers } from '../jev/answers'
 import { LOG_PATH } from '../log'
@@ -117,12 +117,21 @@ test('multiModel off: no verifier', async ($, on) => {
   expect(w.spawns).toHaveLength(1)
 })
 
-test('agent limit full: the verifier is not spawned', { options: MULTI }, async ($, on) => {
+test('a verifier being started already holds its slot', { options: { ...MULTI, maxAgents: 1 } }, async ($, on) => {
   const w = await world($, on)
-  // MAX_AGENTS routed, then one more that falls back and still counts as active
-  for (let i = 1; i <= MAX_AGENTS + 1; i++) await w.call(`p${i}`)
-  await $.turn.complete({ ...done, agentId: 'a1', answer: 'x' })
+  await w.call('p1')
+  await Promise.all([$.turn.complete({ ...done, agentId: 'a1', answer: 'x' }), w.call('p2')])
   await tick()
-  expect(w.spawns).toHaveLength(MAX_AGENTS + 1)
+  expect(w.spawns.map((s) => s.description)).toEqual([expect.any(String), expect.stringContaining('verify:')])
+})
+
+test('agent limit full: the verifier is not spawned', { options: { ...MULTI, maxAgents: 1 } }, async ($, on) => {
+  const w = await world($, on)
+  await w.call('p1')
+  // another agent takes the freed slot while the primary's usage is being counted
+  const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+  await Promise.all([$.turn.complete({ ...done, agentId: 'a1', answer: 'x', usage } as never), w.call('p2')])
+  await tick()
+  expect(w.spawns).toHaveLength(2)
   expect(w.toasts).toContain('JEV: verifier not started: agent limit reached')
 })

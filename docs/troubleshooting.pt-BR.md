@@ -24,12 +24,19 @@ tail -n 20 ~/.claude/jev-orchestrator/decisions.jsonl | jq -c 'select(.outcome==
 | `error` | Causa |
 |---|---|
 | `missing_key` | opção `typesafeApiKey` vazia (`/plugin` → Installed → jev-orchestrator → Configure options) e `TYPESAFE_API_KEY`/`JEV_API_KEY` ausentes no ambiente do `claude` |
-| `timeout` | o JEV não respondeu em 8 s |
+| `timeout` | o JEV não respondeu em 5 s, em nenhuma das 4 tentativas |
 | `network` | falha de rede ou `jevEndpoint` errado |
 | `http_<status>` | resposta HTTP de erro (ex.: `http_401`: chave inválida) |
 | `bad_payload` | resposta do JEV fora do formato esperado |
 
-Sem `error` e com `reasons` como `maxAgents` ou `parallelism`, o limite de agents (8) ou a fila do JEV (4) foi atingido.
+`http_429` é o limite de requisições do JEV, que uma rajada grande de agentes pode atingir mesmo com as novas tentativas: defina `maxAgents` para rodar menos ao mesmo tempo.
+
+Linhas de fallback sem `error` e com `maxAgents` ou `parallelism` em `reasons` são da 0.4.1 e anteriores, que tinham limites fixos.
+
+## Um agente é recusado com "agents are already running"
+
+A opção `maxAgents` está definida e esse número de agentes roteados já está rodando. O Claude recebe o aviso de esperar e tentar de novo;
+o log ganha uma linha `outcome: "skip"` com `maxAgents` em `reasons`. Aumente a opção, ou use `0` para não ter limite.
 
 ## Uma tool esperada não aparece no perfil
 
