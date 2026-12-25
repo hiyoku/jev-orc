@@ -11,8 +11,7 @@ export function resolveLanguage(option: unknown, settingsLanguage: unknown, loca
   return isPortuguese(fromSettings ? settingsLanguage : locale) ? 'pt-BR' : 'en'
 }
 
-// A config warning is a code plus arguments, so loadConfig stays pure and the language is
-// applied only where the toast is shown.
+// A code plus arguments: loadConfig stays pure and the language applies at the toast.
 export type Warning = { code: keyof typeof STRINGS.en.warn; args: string[] }
 export const warning = (code: Warning['code'], ...args: string[]): Warning => ({ code, args })
 

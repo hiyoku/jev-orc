@@ -17,8 +17,6 @@ const answers = (probabilities: number[]): JevAnswers => ({
 const HARD = answers([0, 0.1, 0.4, 0.5])
 const modelsOf = (a: JevAnswers, options = {}) => decide(a, loadConfig(options).config)
 
-// Policy
-
 test('multiModel is off by default: one model', () => {
   expect(modelsOf(HARD).models).toEqual(['opus'])
 })
@@ -35,8 +33,6 @@ test('on with justification: the strongest other enabled model verifies', () => 
   expect(modelsOf(HARD, { ...MULTI, maxModel: 'sonnet' }).models).toEqual(['sonnet', 'haiku'])
   expect(modelsOf(HARD, { ...MULTI, maxModel: 'haiku' }).models).toEqual(['haiku'])
 })
-
-// Runtime
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
 const done = { durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as const

@@ -8,10 +8,8 @@ export const HISTORY_CAP = 200
 // The sessions `/jev-orc history` lists.
 export const HISTORY_SHOWN = 10
 
-// One session's savings, kept after the session ends.
 export type HistoryEntry = Pick<Savings, 'tokens' | 'cost' | 'estimated' | 'parent'> & { session: string; at: number }
 
-// The session's entry replaced by its latest savings, the oldest dropped past the cap.
 export function recordSession(history: readonly HistoryEntry[], session: string, at: number, savings: Savings): HistoryEntry[] {
   const { tokens, cost, estimated, parent } = savings
   return [...history.filter((held) => held.session !== session), { session, at, tokens, cost, estimated, parent }].slice(-HISTORY_CAP)
@@ -20,7 +18,6 @@ export function recordSession(history: readonly HistoryEntry[], session: string,
 // UTC, and said so: the host gives no time zone.
 const minuteOf = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 
-// The status line's plain words, one session a line, the newest first.
 export const formatHistory = (history: readonly HistoryEntry[]): string[] =>
   history
     .slice(-HISTORY_SHOWN)

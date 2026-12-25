@@ -8,7 +8,7 @@ import { HISTORY_KEY, type HistoryEntry } from '../history'
 import { isOwnSpawn } from './spawn'
 import { MAX_TASK_CHARS, type JevState } from '../jev/state'
 
-// The world's status line is plain, so the strings below stay as they were; a test's own options win.
+// Plain status line for the expected strings; a test's own options win.
 const test: typeof baseTest = ((name: string, a: any, b?: any) =>
   typeof a === 'function'
     ? baseTest(name, { options: { statusStyle: 'plain' } }, a)
@@ -35,7 +35,6 @@ type JevBody = { state: JevState }
 type World = {
   env?: Record<string, string>
   jev?: (body: JevBody) => Promise<unknown> | unknown
-  // JEV never answers
   isSilent?: boolean
   unregistered?: string
   // false: the plugin loads without session.start, as after a reload (an option change)
@@ -51,8 +50,7 @@ const spawnInput = (a: Agent, extra: Partial<AgentSpawnInput> = {}): AgentSpawnI
   parentModel: 'claude-haiku-5-5', background: true, fork: a.subagent_type === 'fork', ...extra,
 })
 
-// The test's hooks stand for the engine: profile registration, the Agent tool (which raises
-// agent.spawn and, as core does, refuses a type agent.offer hides), the JEV endpoint and toasts.
+// The Agent tool raises agent.spawn and, as core does, refuses a type agent.offer hides.
 async function world($: Engine, on: On, opts: World = {}) {
   const tools: Agent[] = []
   const spawns: AgentSpawnInput[] = []
@@ -323,11 +321,7 @@ test('concurrent spawns with different tool_use_ids do not mix', async ($, on) =
   expect(await s.effortOf($, 'g')).toBe('low')
 })
 
-
-// Recursion guard
-
-// The kit loads a plugin once, so no inline plugin can carry this plugin's origin: the
-// predicate both hooks share is checked directly (spike H6 saw the origin at runtime).
+// The kit can't fake this plugin's origin, so the shared predicate is tested directly (spike H6).
 test('a spawn this plugin caused, or on its own profile, is its own', () => {
   expect(isOwnSpawn('jev-orchestrator', 'jev-orchestrator', 'general-purpose')).toBe(true)
   expect(isOwnSpawn('engine', 'jev-orchestrator', 'jev-orchestrator:t-read')).toBe(true)
@@ -350,8 +344,6 @@ test('a repeated tool_use_id is routed once', async ($, on) => {
   expect(w.bodies).toHaveLength(1)
   expect(w.spawns.map((s) => s.model)).toEqual(['haiku', undefined])
 })
-
-// Concurrency
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
 
@@ -409,8 +401,6 @@ test('maxAgents leaves the spawns the plugin does not route alone', { options: {
   expect(w.spawns).toHaveLength(2)
 })
 
-// Decision log
-
 const settle = async () => { for (let i = 0; i < 20; i++) await tick() }
 
 test('one log line per routed spawn, and the status names the routing', async ($, on) => {
@@ -461,8 +451,6 @@ test('10 parallel spawns write 10 whole lines', async ($, on) => {
   await settle()
   expect(w.logLines().map((l) => l.tool_use_id).sort()).toEqual([...ids].sort())
 })
-
-// Savings status
 
 const usage = { input_tokens: 40_000, output_tokens: 2_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
 const done = { durationMs: 1, isAborted: false, turnId: 't', reason: 'answer', answer: 'ok' } as const

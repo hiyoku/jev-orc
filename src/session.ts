@@ -24,11 +24,10 @@ export function createSession(config: Config, options: PluginOptions, warnings: 
   return { config, options, warnings, registered: new Set(), text: { s: STRINGS.en } }
 }
 
-// The status view the hooks share; the user's effort is not seen here yet.
+// The user's effort is not seen here yet.
 export const statusView = (config: Config, total?: Savings) => ({ total, style: config.statusStyle, compare: config.compareModel })
 
-// session.start runs once per process, and a reload (an option change) runs register again without it:
-// the first hook of each load runs the setup, once.
+// A reload runs register again without session.start, so each load's first hook runs the setup.
 export function ready($: EngineInterface, session: Session): Promise<void> {
   return (session.loaded ??= setUp($, session))
 }
@@ -63,7 +62,7 @@ async function setUp($: EngineInterface, session: Session): Promise<void> {
       immediate: true,
     })
   } catch {} // the command is a convenience: the routing does not depend on it
-  // What the host kept across a module reload; the user's effort is not seen yet.
+  // What the host kept across a module reload.
   const value = await $.state.get({ plugin: 'jev-orchestrator', key: 'savings' } as const).then((held) => held?.value, () => undefined)
   const total = (await $.store.get(TOTAL_KEY).catch(() => undefined)) as Savings | undefined
   try {

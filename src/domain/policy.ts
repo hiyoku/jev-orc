@@ -35,17 +35,15 @@ const GROUP_QUESTIONS = [
   ['browser', 'browser'],
 ] as const
 
-// The run skill's roles that must not edit, whatever JEV says: `[jev] NN planner: ...`, `[jev] NN reviewer: ...`.
-// Matched without the marker: the hook and the log both hold the description after removing it.
+// The run skill's `NN planner:` and `NN reviewer:` never edit; matched after the [jev] marker is removed.
 const NO_EDIT_ROLE = /^\d+\s+(planner|reviewer):/i
 export const mayEdit = (description: string) => !NO_EDIT_ROLE.test(description)
-// The groups a role cannot work without: the implementer edits and verifies, the reviewer reads the diff and runs the tests.
+// The implementer edits and verifies; the reviewer reads the diff and runs the tests.
 const ALWAYS: Partial<Record<ToolGroup, RegExp>> = { edit: /^\d+\s+implementer:/i, shell: /^\d+\s+(implementer|reviewer):/i }
 
 export function decide(answers: JevAnswers, config: Config, description = ''): Decision {
   const toolGroups = groupsOf(answers, description)
   const writes = toolGroups.includes('edit')
-  // A writing task never goes to explore.
   const profile: Profile = writes ? 'general' : 'explore'
   const model = projectModel(desiredTier(answers), config)
   const wanted = desiredEffort(answers)
@@ -71,8 +69,7 @@ function groupsOf(answers: JevAnswers, description: string): ToolGroup[] {
   return ['read', ...groups]
 }
 
-// By the chance of the open level first, then of the mechanical one: the average score hides a split
-// between them.
+// Not the average score, which hides a split between the open and mechanical levels.
 function desiredTier({ complexity, web_research }: JevAnswers): number {
   const [mechanical, , , open] = complexity.probabilities
   let tier = open >= OPUS_FROM ? 2 : mechanical >= HAIKU_FROM ? 0 : 1
@@ -80,10 +77,8 @@ function desiredTier({ complexity, web_research }: JevAnswers): number {
   return tier
 }
 
-// The wanted tier, capped at maxModel.
 const projectModel = (tier: number, config: Config): Model => MODELS[Math.min(tier, MODELS.indexOf(config.maxModel))]
 
-// The strongest enabled model other than the primary, only when the open level is likely but unsettled.
 function verifierFor(primary: Model, { complexity }: JevAnswers, config: Config): Model | undefined {
   const open = complexity.probabilities[3]
   const justified = config.multiModel && open >= OPUS_FROM && open < VERIFY_BELOW
@@ -91,8 +86,7 @@ function verifierFor(primary: Model, { complexity }: JevAnswers, config: Config)
   return MODELS.slice(0, MODELS.indexOf(config.maxModel) + 1).filter((model) => model !== primary).pop()
 }
 
-// The median deliberation level, where the chances add up to half: level 0 is low, level 4 is max.
-// The average score can land between two peaks, on a level JEV finds unlikely.
+// The median level, not the average, which can land on an unlikely level between two peaks.
 export function desiredEffort({ deliberation: { probabilities } }: JevAnswers): Effort {
   const half = probabilities.reduce((sum, p) => sum + p, 0) / 2
   let sum = 0

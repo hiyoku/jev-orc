@@ -22,9 +22,9 @@ const VERIFY_PROFILE = 'jev-orchestrator:t-read'
 const VERIFY_INSTRUCTION =
   'Review the answer above against the task. Point out errors, gaps and risks, citing file:line. Do not edit anything.'
 
-// Literal, as $.state needs: the savings of this session, kept by the host across a module reload.
+// Literal, as $.state needs; the host keeps it across a module reload.
 const SAVINGS = { plugin: 'jev-orchestrator', key: 'savings' } as const
-// The same total in $.state, where other plugins can read it.
+// For other plugins to read.
 const TOTAL = { plugin: 'jev-orchestrator', key: 'total' } as const
 
 // user: what the main loop's last request asked for (the counterfactual); prompt: what it ran with.
@@ -33,8 +33,7 @@ type Efforts = { user: string; prompt: string }
 // One queue per module for the read-then-write of $.store: agents finishing together both count.
 let storeQueue: Promise<unknown> = Promise.resolve()
 
-// The same change folds into the session's savings and into the total across sessions.
-// The status never reaches the routing: a failed state write leaves the old line.
+// A failed state write leaves the old status line and never reaches the routing.
 async function track($: EngineInterface, config: Config, efforts: Efforts, change: (savings: Savings) => Savings) {
   try {
     const savings = await update($, SAVINGS, (value) => change(value ?? EMPTY_SAVINGS))
@@ -45,8 +44,7 @@ async function track($: EngineInterface, config: Config, efforts: Efforts, chang
       total = change(((await $.store.get(TOTAL_KEY)) as Savings | undefined) ?? EMPTY_SAVINGS)
       await $.store.set(TOTAL_KEY, total)
       await $.state.set(TOTAL, total)
-      // A route alone is no saving yet: only a completed agent enters the history.
-      // It adds to the held entry: a resumed session keeps its id, but its $.state starts from zero.
+      // Only a completed agent enters the history; it adds to the held entry because a resumed session's $.state starts from zero.
       const added = change(EMPTY_SAVINGS)
       if (added.agents > 0 || added.tokens > 0) {
         const id = await $.session.id()
@@ -76,7 +74,6 @@ const jevIo = ($: EngineInterface) =>
   }) as JevIo
 
 // The host follows $ only within this file, so the log gets literal calls, not $ itself.
-// A failure toasts once per session (`warned`) and never reaches the routing.
 function logTo($: EngineInterface, { text, version }: Session, level: LogLevel, warned: { log: boolean }, entry: LogEntry, request?: JevState) {
   const io: LogIo = {
     home: () => $.env.get('HOME'),
@@ -98,24 +95,21 @@ export const isOwnSpawn = (originPlugin: string, self: string, type: string) =>
 type Routed = { model: Model; verifier?: Model; effort: Effort; profile: string; reasons: string[] }
 type Verification = { tool_use_id: string; prompt: string; verifier: Model; description: string }
 
-// tool.call (Agent) decides and passes the call on unchanged; agent.spawn, correlated by tool_use_id,
-// applies model, tool profile and shown description; turn.step applies the effort, by agentId.
-// Fail-open: a failure never denies; only the user's maxAgents does.
-// `session` holds the routed profiles and the language, filled by `ready` once per load: the hooks that read them await it first.
+// tool.call decides, agent.spawn applies it (by tool_use_id), turn.step applies the effort (by agentId).
+// Fail-open: only the user's maxAgents denies.
+// Hooks that read `session` await `ready` first.
 export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const { registered, text } = session
-  // What agent.offer said of each type (source and listing line). The host offers agents to the model before it can name one in an Agent call.
+  // From agent.offer, which the host raises before the model can name the type in an Agent call.
   const offered = new Map<string, Offered>()
   const decisions = new Map<string, Routed>()
-  // Profiles with an Agent call in flight. agent.offer also gates a rewritten subagentType, so a
-  // profile is offered only during its own call and stays hidden from the model's listing.
+  // agent.offer also gates a rewritten subagentType: a profile is offered only during its own call.
   // ponytail: a listing built during that window shows the profile; a per-dispatch flag if the host adds one
   const dispatching = new Map<string, number>()
-  // Effort of each routed agent, by agentId. Kept past turn.complete: a woken agent keeps its id.
+  // By agentId; kept past turn.complete: a woken agent keeps its id.
   // shortcut: held per load, so a reload drops it for running agents; keep it in $.state if that shows up
   const agentEfforts = new Map<string, Effort>()
-  // Routed spawns in flight. A first turn.step can run before the spawn returns the id, so turn.start
-  // claims one by prompt, never waiting (a wait would deadlock).
+  // A first turn.step can precede the spawn's id, so turn.start claims one by prompt; waiting would deadlock.
   // shortcut: two in flight with one prompt can cross efforts until both return; match by id if the host gives one
   const spawning = new Set<{ prompt: string; effort: Effort; agentId?: string }>()
   const effortOf = (id: string) => agentEfforts.get(id) ?? [...spawning].find((s) => s.agentId === id)?.effort
@@ -123,23 +117,16 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const warned = { log: false }
   // Oldest-first eviction past the cap: a repeat older than that is routed again.
   const routedIds = new Set<string>()
-  // Agents running, by agentId, freed at their turn.complete. With `reserved`, what maxAgents counts.
+  // maxAgents counts these plus `reserved`.
   const active = new Set<string>()
-  // Slots taken by Agent calls in flight, by tool_use_id: moved to `active` at agent.spawn,
-  // released when the call ends without one.
+  // Slots held by Agent calls in flight, by tool_use_id.
   const reserved = new Set<string>()
-  // Primaries whose decision named a verifier, by agentId, until their turn.complete.
   const pendingVerify = new Map<string, Verification>()
-  // Routed agents (and verifiers), by agentId: each turn's usage is added, the agent counted once.
   const costed = new Map<string, { routed: Model; parentModel?: string; isVerifier?: boolean; isCounted?: boolean }>()
-  // Long-prompt requests, by agentId, until the turn completes.
   const longRequests = new Map<string, Usage[]>()
-  // The main loop's last request: the effort it asked for and the one it ran with; unknown until one is seen.
   const efforts: Efforts = { user: '?', prompt: '?' }
-  // mainEffort: JEV's effort for each main-loop turn, by turnId, until the turn completes.
   const mainEfforts = new Map<string, Effort>()
-  // The main loop's last answer, so JEV sees what a short follow-up ("yes", "explain more") refers to.
-  // undefined after a load: read from the transcript at the first prompt. '' when there is none.
+  // So JEV sees what a short follow-up refers to; undefined after a load, then read from the transcript.
   let lastAnswer: string | undefined
   const isFull = () => config.maxAgents > 0 && active.size + reserved.size >= config.maxAgents
 
@@ -148,8 +135,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     if (routedIds.size > ROUTED_IDS_CAP) routedIds.delete(routedIds.values().next().value!)
   }
 
-  // mainEffort: one JEV call per typed prompt; the turn waits for it, retries included.
-  // A subagent's turn starts here too: it only claims its spawn in flight.
+  // The turn waits for JEV, retries included.
   on('turn.start', async ($, e, next) => {
     await ready($, session)
     if (e.agentId !== undefined) {
@@ -194,7 +180,6 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     const effort = target === undefined || e.effort === undefined ? e.effort : projectEffort(target, config.efforts)
     if (e.agentId === undefined && e.effort !== undefined) {
       efforts.user = String(e.effort)
-      // The line is redrawn only when the shown effort changes, not on every step.
       if (String(effort) !== efforts.prompt) {
         efforts.prompt = String(effort)
         await track($, config, efforts, (savings) => savings)
@@ -208,7 +193,6 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
 
   on('agent.offer', { agent: PROFILE_MATCHER }, (_$, e) => ({ isOffered: (dispatching.get(e.agent) ?? 0) > 0 }))
 
-  // Observes only: the offer goes on unchanged.
   on('agent.offer', (_$, e, next) => {
     offered.set(e.agent, { source: e.source, description: e.description })
     return next(e)
@@ -298,7 +282,6 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     const flight = { prompt: e.prompt, effort: routed.effort }
     spawning.add(flight)
     try {
-      // Only a generic agent trades its type for a tool profile; any other keeps its own prompt and tools and gets the model alone.
       if (swapsProfile(e.subagentType, offered.get(e.subagentType)) && registered.has(routed.profile)) {
         try {
           spawned = await next({ ...call, model: routed.model, subagentType: routed.profile })
@@ -321,8 +304,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     return spawned
   })
 
-  // A /clear or a resume starts another conversation: its first prompt follows no answer, and an
-  // agent of the old one that never reported its end must not hold a slot.
+  // A new conversation: no previous answer, and an agent that never reported its end must not hold a slot.
   on('session.end', (_$, e, next) => {
     lastAnswer = ''
     active.clear()
@@ -351,8 +333,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     pendingVerify.delete(e.agentId)
     if (!pending || e.reason !== 'answer') return next(e)
 
-    // Started unawaited: the primary's answer never waits on its verifier. Its spawn carries this
-    // plugin's origin, so both routing hooks pass it through (isOwnSpawn).
+    // Unawaited: the primary's answer never waits. isOwnSpawn keeps the verifier from being routed.
     const verify = async ({ tool_use_id, prompt, verifier, description }: Verification, answer: string) => {
       if (!registered.has(VERIFY_PROFILE)) return $.ui.toast(text.s.toastVerifierProfile(VERIFY_PROFILE))
       if (isFull()) return $.ui.toast(text.s.toastVerifierMax)
