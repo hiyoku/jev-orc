@@ -6,7 +6,7 @@ import type { JevState } from './jev/state'
 
 // Under HOME: no data directory in the plugin API, and $.store is a key-value JSON, not a file to tail.
 export const LOG_PATH = '.claude/jev-orchestrator/decisions.jsonl'
-// ponytail: rewrite cost grows with the file; past this the file moves to `.1` (one generation kept)
+// Bounds the cost of each rewrite: past this the file moves to `.1` (one generation kept).
 export const ROTATE_CHARS = 1024 * 1024
 const DEBUG_TASK_CHARS = 200
 

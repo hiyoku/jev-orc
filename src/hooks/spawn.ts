@@ -7,7 +7,7 @@ import type { JevAnswers } from '../jev/answers'
 import { askJev, JevError, type JevErrorKind } from '../jev/client'
 import { agentState, mainState, type JevState } from '../jev/state'
 import { jevNumbers, logDecision, type LogEntry, type LogIo } from '../log'
-import { addAgent, EMPTY_SAVINGS, formatStatus, TOTAL_KEY } from '../savings'
+import { addAgent, EMPTY_SAVINGS, formatStatus, TOTAL_KEY, isLongPrompt, type Usage } from '../savings'
 import { HISTORY_KEY, recordSession, type HistoryEntry } from '../history'
 import { ready, type Session } from '../session'
 import type { Savings } from '../../types/index'
@@ -30,27 +30,35 @@ const TOTAL = { plugin: 'jev-orchestrator', key: 'total' } as const
 // user: what the main loop's last request asked for (the counterfactual); prompt: what it ran with.
 type Efforts = { user: string; prompt: string }
 
+// One queue per module for the read-then-write of $.store: agents finishing together both count.
+let storeQueue: Promise<unknown> = Promise.resolve()
+
 // The same change folds into the session's savings and into the total across sessions.
 // The status never reaches the routing: a failed state write leaves the old line.
 async function track($: EngineInterface, config: Config, efforts: Efforts, change: (savings: Savings) => Savings) {
   try {
     const savings = await update($, SAVINGS, (value) => change(value ?? EMPTY_SAVINGS))
-    // ponytail: read-then-write, two agents finishing at the same instant can drop one from the total and the history, or another session's whole history entry; a per-session key read on demand if that matters
+    // ponytail: two sessions writing at once can still drop one from the total or the history; a per-session key read on demand if that matters
     // ponytail: one agent under an unknown parent model nulls the total's estimate for good (addAgent); keep a compared-cost sum if that shows up
     let total: Savings | undefined
-    try {
+    const write = storeQueue.then(async () => {
       total = change(((await $.store.get(TOTAL_KEY)) as Savings | undefined) ?? EMPTY_SAVINGS)
       await $.store.set(TOTAL_KEY, total)
       await $.state.set(TOTAL, total)
       // A route alone is no saving yet: only a completed agent enters the history.
       // It adds to the held entry: a resumed session keeps its id, but its $.state starts from zero.
-      if (change(EMPTY_SAVINGS).agents > 0) {
+      const added = change(EMPTY_SAVINGS)
+      if (added.agents > 0 || added.tokens > 0) {
         const id = await $.session.id()
         const now = await $.clock.now()
         const history = ((await $.store.get(HISTORY_KEY)) as HistoryEntry[] | undefined) ?? []
         const held = history.find((entry) => entry.session === id)
         await $.store.set(HISTORY_KEY, recordSession(history, id, now, change({ ...EMPTY_SAVINGS, ...held })))
       }
+    })
+    storeQueue = write.catch(() => {})
+    try {
+      await write
     } catch {} // no store: the session's line alone
     if (config.showStatus) $.ui.status(formatStatus(savings, config.mode, { userEffort: efforts.user, total, promptEffort: efforts.prompt, style: config.statusStyle, compare: config.compareModel }))
   } catch {}
@@ -113,7 +121,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const effortOf = (id: string) => agentEfforts.get(id) ?? [...spawning].find((s) => s.agentId === id)?.effort
   let warnedMissingKey = false
   const warned = { log: false }
-  // ponytail: oldest-first eviction past the cap; a repeat older than 1000 routings is routed again; revisit if decisions.jsonl shows a tool_use_id routed twice
+  // Oldest-first eviction past the cap: a repeat older than that is routed again.
   const routedIds = new Set<string>()
   // Agents running, by agentId, freed at their turn.complete. With `reserved`, what maxAgents counts.
   const active = new Set<string>()
@@ -122,14 +130,16 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const reserved = new Set<string>()
   // Primaries whose decision named a verifier, by agentId, until their turn.complete.
   const pendingVerify = new Map<string, Verification>()
-  // Routed agents (and verifiers) whose usage is still to be counted, by agentId, until their turn.complete.
-  const costed = new Map<string, { routed: Model; parentModel?: string; isVerifier?: boolean }>()
+  // Routed agents (and verifiers), by agentId: each turn's usage is added, the agent counted once.
+  const costed = new Map<string, { routed: Model; parentModel?: string; isVerifier?: boolean; isCounted?: boolean }>()
+  // Long-prompt requests, by agentId, until the turn completes.
+  const longRequests = new Map<string, Usage[]>()
   // The main loop's last request: the effort it asked for and the one it ran with; unknown until one is seen.
   const efforts: Efforts = { user: '?', prompt: '?' }
   // mainEffort: JEV's effort for each main-loop turn, by turnId, until the turn completes.
   const mainEfforts = new Map<string, Effort>()
   // The main loop's last answer, so JEV sees what a short follow-up ("yes", "explain more") refers to.
-  // ponytail: held per load; the first prompt after a reload goes without it
+  // undefined after a load: read from the transcript at the first prompt. '' when there is none.
   let lastAnswer: string | undefined
   const isFull = () => config.maxAgents > 0 && active.size + reserved.size >= config.maxAgents
 
@@ -148,6 +158,13 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       return next(e)
     }
     if (!config.mainEffort || config.mode !== 'auto' || !e.text.trim()) return next(e)
+    if (lastAnswer === undefined) {
+      try {
+        lastAnswer = [...(await $.session.messages())].reverse().find((m) => m.role === 'assistant' && m.text.trim())?.text ?? ''
+      } catch {
+        lastAnswer = '' // no transcript: the prompt goes without it
+      }
+    }
     const task = mainState(e.text, lastAnswer)
     const entry = { tool_use_id: e.turnId, description: e.text.slice(0, 80), models: [] }
     try {
@@ -183,7 +200,10 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
         await track($, config, efforts, (savings) => savings)
       }
     }
-    return yield* next(effort === e.effort ? e : { ...e, effort })
+    const result = yield* next(effort === e.effort ? e : { ...e, effort })
+    // Not held in `costed`: a first step can run before the spawn returns.
+    if (e.agentId !== undefined && result.usage && isLongPrompt(result.usage)) longRequests.set(e.agentId, [...(longRequests.get(e.agentId) ?? []), result.usage])
+    return result
   })
 
   on('agent.offer', { agent: PROFILE_MATCHER }, (_$, e) => ({ isOffered: (dispatching.get(e.agent) ?? 0) > 0 }))
@@ -304,7 +324,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   // A /clear or a resume starts another conversation: its first prompt follows no answer, and an
   // agent of the old one that never reported its end must not hold a slot.
   on('session.end', (_$, e, next) => {
-    lastAnswer = undefined
+    lastAnswer = ''
     active.clear()
     return next(e)
   })
@@ -315,12 +335,18 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       mainEfforts.delete(e.turnId)
       return next(e)
     }
-    // ponytail: a background agent woken again runs more turns; it is freed and costed at the first turn.complete only; revisit if the host exposes an agent-ended event
+    // ponytail: a woken agent runs without a maxAgents slot, freed at its first turn.complete; revisit if the host exposes an agent-ended event
     active.delete(e.agentId)
     const cost = costed.get(e.agentId)
-    costed.delete(e.agentId)
     const usage = e.usage
-    if (cost && usage) await track($, config, efforts, (savings) => addAgent(savings, usage, cost.routed, cost.parentModel, PRICES, config.compareModel, cost.isVerifier))
+    const long = longRequests.get(e.agentId)
+    longRequests.delete(e.agentId)
+    if (cost && usage) {
+      // Read before track: the change runs more than once.
+      const { isCounted } = cost
+      cost.isCounted = true
+      await track($, config, efforts, (savings) => addAgent(savings, usage, cost.routed, cost.parentModel, PRICES, config.compareModel, cost.isVerifier, long, isCounted))
+    }
     const pending = pendingVerify.get(e.agentId)
     pendingVerify.delete(e.agentId)
     if (!pending || e.reason !== 'answer') return next(e)

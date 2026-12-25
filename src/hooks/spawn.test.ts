@@ -42,6 +42,7 @@ type World = {
   start?: boolean
   // the spawn does not return until this resolves
   hold?: Promise<void>
+  slowStore?: boolean
 }
 
 const spawnInput = (a: Agent, extra: Partial<AgentSpawnInput> = {}): AgentSpawnInput => ({
@@ -82,7 +83,11 @@ async function world($: Engine, on: On, opts: World = {}) {
     state.set(e.key, { value: e.value, version: held.version + 1 })
     return { value: { isSet: true, version: held.version + 1 } }
   })
-  on('store.get', (_, e) => ({ value: store.get(e.key) }))
+  on('store.get', async (_, e) => {
+    const value = store.get(e.key)
+    if (opts.slowStore) await tick()
+    return { value }
+  })
   on('store.set', (_, e) => (store.set(e.key, e.value), { value: undefined }))
   on('session.id', () => ({ value: 'session-1' }))
   on('fs.exists', (_, e) => ({ value: files.has(e.path) }))
@@ -478,6 +483,18 @@ test('a routed agent turn adds its usage, priced at its model against the parent
   expect(w.statuses.at(-1)).toBe('jev ON · haiku·low·t-read · 42k tok $0.005 · vs haiku/? ~$0.005 (0%) · total $0.005 (0%)')
 })
 
+test('a haiku request past 100k prompt tokens is costed at 5x', async ($, on) => {
+  const big = { input_tokens: 10_000, output_tokens: 2_000, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 1_000, model: 'claude-haiku-5-5' }
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: big }
+  })
+  const w = await world($, on)
+  await callAgent($, agent('big'))
+  for await (const _ of $.turn.step({ turnId: 't', index: 0, model: big.model, messageCount: 1, agentId: 'a-big' } as never));
+  await $.turn.complete({ ...done, agentId: 'a-big', usage: big })
+  expect(Math.round((w.state.get('savings')?.value as { cost: number }).cost * 1e6)).toBe(15125)
+})
+
 test('showStatus false: no status line, the mode and the total still reach $.state', { options: { showStatus: false } }, async ($, on) => {
   const w = await world($, on)
   await callAgent($, agent('s1'))
@@ -603,6 +620,26 @@ test('a resumed session adds to its history entry instead of replacing it', asyn
   expect(history[0].estimated).toBeGreaterThan(2)
 })
 
+test('agents finishing at the same instant both reach the total and the history', async ($, on) => {
+  const w = await world($, on, { slowStore: true })
+  await callAgent($, agent('q1'))
+  await callAgent($, agent('q2'))
+  await Promise.all(['a-q1', 'a-q2'].map((agentId) => $.turn.complete({ ...done, agentId, usage: { ...usage, model: 'claude-haiku-5-5' } })))
+  expect(w.store.get(TOTAL_KEY)).toMatchObject({ agents: 2, tokens: 84_000 })
+  expect((w.store.get(HISTORY_KEY) as HistoryEntry[])[0]).toMatchObject({ tokens: 84_000 })
+})
+
+test('a woken agent adds the cost of its later turns and is counted once', async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('w1'))
+  const end = () => $.turn.complete({ ...done, agentId: 'a-w1', usage: { ...usage, model: 'claude-haiku-5-5' } })
+  await end()
+  await end()
+  expect(w.state.get('savings')?.value).toMatchObject({ agents: 1, tokens: 84_000, cost: 0.01 })
+  expect(w.store.get(TOTAL_KEY)).toMatchObject({ agents: 1, tokens: 84_000 })
+  expect((w.store.get(HISTORY_KEY) as HistoryEntry[])[0]).toMatchObject({ tokens: 84_000 })
+})
+
 test('a turn without a routed agent changes nothing', async ($, on) => {
   const w = await world($, on)
   await $.turn.complete({ ...done, agentId: 'stranger', usage: { ...usage, model: 'claude-haiku-5-5' } })
@@ -664,11 +701,22 @@ test("mainEffort: a subagent's start is no typed prompt, so JEV is not asked", {
 test('mainEffort: after a /clear the first prompt goes without the old answer', { options: { mainEffort: true } }, async ($, on) => {
   stepper(on)
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  const said = (role: string, text: string) => ({ role, text, toolUses: [] })
+  on('session.messages', () => ({ value: [said('assistant', 'old'), said('assistant', 'Should I fix them?'), said('assistant', ''), said('user', 'hm')] }) as never)
   const w = await world($, on)
   await $.turn.complete({ ...done, turnId: 'c1', answer: 'Found 4 issues. Should I fix them?' })
   await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
   await $.turn.start({ text: 'fix the test', turnId: 'c2' })
   expect(w.bodies[0].state.ultima_resposta_do_agente).toBeUndefined()
+})
+
+test('mainEffort: the first prompt after a reload reads the last answer from the transcript', { options: { mainEffort: true } }, async ($, on) => {
+  stepper(on)
+  const said = (role: string, text: string) => ({ role, text, toolUses: [] })
+  on('session.messages', () => ({ value: [said('assistant', 'old'), said('assistant', 'Should I fix them?'), said('assistant', ''), said('user', 'hm')] }) as never)
+  const w = await world($, on)
+  await $.turn.start({ text: 'yes', turnId: 'r1' })
+  expect(w.bodies[0].state.ultima_resposta_do_agente).toBe('Should I fix them?')
 })
 
 test('mainEffort: maxEffort bounds the pick', { options: { mainEffort: true, maxEffort: 'medium' } }, async ($, on) => {

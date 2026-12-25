@@ -83,7 +83,7 @@ test('/jev-orc history lists the saved sessions, newest first', async ($, on) =>
   })
   const h = await host($, on)
   expect((await run($, 'history')).text).toBe(
-    `${en.historyTitle}\n2026-10-29 14:02 · 900 tok $0.01\n1970-01-01 00:00 · 43k tok $0.12 · vs opus ~$0.45 (-73%)`,
+    `${en.historyTitle}\n2026-10-29 14:02 UTC · 900 tok $0.01\n1970-01-01 00:00 UTC · 43k tok $0.12 · vs opus ~$0.45 (-73%)`,
   )
   expect(h.sets).toEqual([])
 })

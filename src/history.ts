@@ -17,8 +17,8 @@ export function recordSession(history: readonly HistoryEntry[], session: string,
   return [...history.filter((held) => held.session !== session), { session, at, tokens, cost, estimated, parent }].slice(-HISTORY_CAP)
 }
 
-// shortcut: the time is UTC, the host gives no time zone; format it local if that confuses
-const minuteOf = (at: number): string => new Date(at).toISOString().slice(0, 16).replace('T', ' ')
+// UTC, and said so: the host gives no time zone.
+const minuteOf = (at: number): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`
 
 // The status line's plain words, one session a line, the newest first.
 export const formatHistory = (history: readonly HistoryEntry[]): string[] =>

@@ -10,16 +10,18 @@ export type Decision = {
   reasons: string[]
 }
 
-// ponytail: cortes não calibrados; recalibrar com ≥200 linhas de decisions.jsonl (distribuição de complexity_p0 e complexity_p3 por modelo escolhido)
+// ponytail: HAIKU_FROM and OPUS_FROM are uncalibrated; revisit with ≥200 lines of known outcome
 // Chance of the mechanical complexity level (0) from which haiku is enough.
 const HAIKU_FROM = 0.6
 // Chance of the open-design complexity level (3) from which the task goes to opus.
 const OPUS_FROM = 0.4
 const WEB_RESEARCH_FLOOR = 0.5
-// ponytail: corte não calibrado — opus com a chance do nível 3 abaixo deste valor ainda está em dúvida, e um verificador revisa; recalibrar pela distribuição de complexity_p3 nas decisões opus de decisions.jsonl (≥200 linhas)
+// An opus task whose level-3 chance stays below this is still in doubt: a verifier reviews it.
+// ponytail: VERIFY_BELOW is uncalibrated; revisit with ≥200 lines of known outcome
 const VERIFY_BELOW = 0.7
 
-// ponytail: cortes não calibrados; faltar uma tool custa um agent perdido, sobrar uma custa quase nada → shell/edit mais baixos; recalibrar com o replay (docs/dev/known-limits.md)
+// A missing tool loses an agent, a spare one costs almost nothing: edit and shell are lower.
+// ponytail: GROUP_THRESHOLDS are uncalibrated; revisit with ≥200 lines of known outcome
 const GROUP_THRESHOLDS = { edit: 0.3, shell: 0.3, web: 0.5, docs: 0.5, browser: 0.5 } as const satisfies Record<
   Exclude<ToolGroup, 'read'>,
   number

@@ -15,13 +15,15 @@ export const TOTAL_KEY = 'totalSavings'
 
 const PER_MTOK = 1_000_000
 
-// ponytail: haiku's higher rate above 100K prompt tokens is not modelled (usage arrives summed per turn); revisit if the host exposes per-request usage
 export const costOf = (usage: Usage, price: Price): number =>
   (usage.input_tokens * price.input +
     usage.output_tokens * price.output +
     usage.cache_read_input_tokens * price.cacheRead +
     usage.cache_creation_input_tokens * price.cacheWrite) /
   PER_MTOK
+
+// A prompt (input + cache) past this pays price.longFactor on everything. Judged per request.
+export const isLongPrompt = (u: Usage): boolean => u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens > 100_000
 
 // "claude-opus-5-5" -> opus; anything else is unknown.
 export const familyOf = (modelId: string | undefined): PricedModel | undefined => PRICED_MODELS.find((model) => modelId?.includes(model))
@@ -37,14 +39,18 @@ export function addAgent(
   prices: Record<PricedModel, Price>,
   compare: CompareModel,
   isVerifier = false,
+  longRequests: readonly Usage[] = [],
+  isCounted = false,
 ): Savings {
   const reference = compare === 'auto' ? familyOf(parentModel) : compare
-  const counterfactual = isVerifier ? 0 : reference ? costOf(usage, prices[reference]) : null
+  // usage is the whole turn; its long requests pay the rest of the factor on top.
+  const costAt = (price: Price) => longRequests.reduce((sum, r) => sum + costOf(r, price) * ((price.longFactor ?? 1) - 1), costOf(usage, price))
+  const counterfactual = isVerifier ? 0 : reference ? costAt(prices[reference]) : null
   return {
     ...savings,
-    agents: savings.agents + 1,
+    agents: savings.agents + (isCounted ? 0 : 1),
     tokens: savings.tokens + usage.input_tokens + usage.output_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens,
-    cost: savings.cost + costOf(usage, prices[routed]),
+    cost: savings.cost + costAt(prices[routed]),
     estimated: savings.estimated === null || counterfactual === null ? null : savings.estimated + counterfactual,
     parent: isVerifier ? savings.parent : (reference ?? '?'),
   }

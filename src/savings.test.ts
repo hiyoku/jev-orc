@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { PRICES as prices } from './config'
-import { abbreviateTokens, addAgent, costOf, EMPTY_SAVINGS, familyOf, formatStatus, usd } from './savings'
+import { abbreviateTokens, addAgent, costOf, EMPTY_SAVINGS, familyOf, formatStatus, isLongPrompt, usd } from './savings'
 
 const near = (n: number) => Math.round(n * 1e6) / 1e6
 const MILLION = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 1e6 }
@@ -123,4 +123,13 @@ test('a verifier has no counterfactual under a fixed compare model either', () =
   const s = addAgent(EMPTY_SAVINGS, MILLION, 'sonnet', undefined, prices, 'fable', true)
   expect(s.estimated).toBe(0)
   expect(s.parent).toBe('?')
+})
+
+test('long haiku requests cost 5x, on the routed and the compared side', () => {
+  const long = { input_tokens: 10_000, output_tokens: 2_000, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 1_000 }
+  const s = addAgent(EMPTY_SAVINGS, long, 'haiku', 'claude-haiku-5-5', prices, 'auto', false, [long])
+  expect(near(s.cost)).toBe(near(0.015125))
+  expect(near(s.estimated!)).toBe(near(0.015125))
+  expect(isLongPrompt(long)).toBe(true)
+  expect(isLongPrompt({ ...long, cache_creation_input_tokens: 0 })).toBe(false)
 })
