@@ -71,13 +71,15 @@ flowchart LR
   B -- no --> Z["passes untouched"]
   B -- yes --> C["JEV decides"]
   C -- failed --> F["fallback<br/>(sonnet · medium)"]
-  C --> D["tool.call applies the effort"]
+  C --> D["tool.call passes the call on unchanged"]
   F --> D
   D --> E["agent.spawn applies<br/>model + tool profile"]
+  E --> G["turn.step applies the effort<br/>on every step"]
 ```
 
-- `tool.call` (Agent) queries JEV and applies the effort.
-- `agent.spawn`, correlated by `tool_use_id`, applies the model and the tool profile.
+- `tool.call` (Agent) queries JEV and passes the call on unchanged, so auto mode runs the call it reviewed.
+- `agent.spawn`, correlated by `tool_use_id`, applies the model and the tool profile, and shows the task without `[jev]`.
+- `turn.step` applies the effort to every step of that agent, by `agentId`. After a plugin reload (an option change), agents already running go back to their own effort.
 - A routed spawn described as `[jev] NN planner: ...` or `[jev] NN reviewer: ...` gets a profile without
   the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. The
   reviewer always gets shell, and `[jev] NN implementer: ...` always gets edit and shell. This is not a sandbox: a profile with shell can still write files.

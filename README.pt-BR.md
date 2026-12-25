@@ -71,13 +71,15 @@ flowchart LR
   B -- nao --> Z["passa intocado"]
   B -- sim --> C["JEV decide"]
   C -- falhou --> F["fallback<br/>(sonnet · medium)"]
-  C --> D["tool.call aplica o effort"]
+  C --> D["tool.call repassa a chamada sem mudança"]
   F --> D
   D --> E["agent.spawn aplica<br/>model + perfil de tools"]
+  E --> G["turn.step aplica o effort<br/>em todo passo"]
 ```
 
-- `tool.call` (Agent) consulta o JEV e aplica o effort.
-- `agent.spawn`, correlacionado por `tool_use_id`, aplica o modelo e o perfil de tools.
+- `tool.call` (Agent) consulta o JEV e repassa a chamada sem mudança, para o modo automático executar a chamada que revisou.
+- `agent.spawn`, correlacionado por `tool_use_id`, aplica o modelo e o perfil de tools, e mostra a tarefa sem `[jev]`.
+- `turn.step` aplica o effort em todo passo daquele agente, pelo `agentId`. Depois de um reload do plugin (mudança de opção), os agentes já em execução voltam ao próprio effort.
 - Um spawn roteado com a descrição `[jev] NN planner: ...` ou `[jev] NN reviewer: ...` recebe um perfil
   sem as tools de edição (Edit, Write, NotebookEdit), seja qual for a resposta do JEV e também no
   fallback. O revisor sempre recebe o shell, e `[jev] NN implementer: ...` sempre recebe edição e shell. Isso não é um sandbox: um perfil com shell ainda consegue escrever arquivos.

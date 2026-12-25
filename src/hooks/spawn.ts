@@ -90,8 +90,9 @@ export const isOwnSpawn = (originPlugin: string, self: string, type: string) =>
 type Routed = { model: Model; verifier?: Model; effort: Effort; profile: string; reasons: string[] }
 type Verification = { tool_use_id: string; prompt: string; verifier: Model; description: string }
 
-// tool.call (Agent) decides and applies the effort; agent.spawn, correlated by tool_use_id,
-// applies model and tool profile. Fail-open: a failure never denies; only the user's maxAgents does.
+// tool.call (Agent) decides and passes the call on unchanged; agent.spawn, correlated by tool_use_id,
+// applies model, tool profile and shown description; turn.step applies the effort, by agentId.
+// Fail-open: a failure never denies; only the user's maxAgents does.
 // `session` holds the routed profiles and the language, filled by `ready` once per load: the hooks that read them await it first.
 export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const { registered, text } = session
@@ -102,6 +103,14 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   // profile is offered only during its own call and stays hidden from the model's listing.
   // ponytail: a listing built during that window shows the profile; a per-dispatch flag if the host adds one
   const dispatching = new Map<string, number>()
+  // Effort of each routed agent, by agentId. Kept past turn.complete: a woken agent keeps its id.
+  // shortcut: held per load, so a reload drops it for running agents; keep it in $.state if that shows up
+  const agentEfforts = new Map<string, Effort>()
+  // Routed spawns in flight. A first turn.step can run before the spawn returns the id, so turn.start
+  // claims one by prompt, never waiting (a wait would deadlock).
+  // shortcut: two in flight with one prompt can cross efforts until both return; match by id if the host gives one
+  const spawning = new Set<{ prompt: string; effort: Effort; agentId?: string }>()
+  const effortOf = (id: string) => agentEfforts.get(id) ?? [...spawning].find((s) => s.agentId === id)?.effort
   let warnedMissingKey = false
   const warned = { log: false }
   // ponytail: oldest-first eviction past the cap; a repeat older than 1000 routings is routed again; revisit if decisions.jsonl shows a tool_use_id routed twice
@@ -130,10 +139,15 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   }
 
   // mainEffort: one JEV call per typed prompt; the turn waits for it, retries included.
-  // A subagent's turn starts here too: its Agent call was already routed.
+  // A subagent's turn starts here too: it only claims its spawn in flight.
   on('turn.start', async ($, e, next) => {
     await ready($, session)
-    if (e.agentId !== undefined || !config.mainEffort || config.mode !== 'auto' || !e.text.trim()) return next(e)
+    if (e.agentId !== undefined) {
+      const claim = [...spawning].find((s) => s.agentId === undefined && s.prompt === e.text)
+      if (claim && !agentEfforts.has(e.agentId)) claim.agentId = e.agentId
+      return next(e)
+    }
+    if (!config.mainEffort || config.mode !== 'auto' || !e.text.trim()) return next(e)
     const task = mainState(e.text, lastAnswer)
     const entry = { tool_use_id: e.turnId, description: e.text.slice(0, 80), models: [] }
     try {
@@ -156,7 +170,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   })
 
   on('turn.step', async function* ($, e, next) {
-    const wanted = e.agentId === undefined ? mainEfforts.get(e.turnId) : undefined
+    const wanted = e.agentId === undefined ? mainEfforts.get(e.turnId) : effortOf(e.agentId)
     // A model without effort keeps none; maxEffort bounds JEV's pick and, unless mode=off, the user's own effort.
     const main = e.agentId === undefined && config.mode !== 'off'
     const target = wanted ?? (main && (EFFORTS as readonly string[]).includes(String(e.effort)) ? (e.effort as Effort) : undefined)
@@ -243,7 +257,8 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     const { profile } = routed
     dispatching.set(profile, (dispatching.get(profile) ?? 0) + 1)
     try {
-      return await next({ ...e, effort: routed.effort, description })
+      // As the model made it: auto mode refuses a call changed after its review.
+      return await next(e)
     } finally {
       dispatching.set(profile, dispatching.get(profile)! - 1)
       decisions.delete(e.tool_use_id)
@@ -254,23 +269,34 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   on('agent.spawn', async ($, e, next) => {
     const routed = decisions.get(e.tool_use_id)
     decisions.delete(e.tool_use_id)
-    if (!routed || isOwnSpawn(next.origin.plugin, $.plugin.name, e.subagentType) || e.fork || e.isTeammate || e.workflow) return next(e)
+    if (!routed) return next(e)
+    // description is what the task shows as: the marker comes off here, not in the reviewed call.
+    const call = { ...e, description: e.description.replace(MARKER, '') }
+    if (isOwnSpawn(next.origin.plugin, $.plugin.name, e.subagentType) || e.fork || e.isTeammate || e.workflow) return next(call)
 
     let spawned: AgentSpawnResult | undefined
-    // Only a generic agent trades its type for a tool profile; any other keeps its own prompt and tools and gets the model alone.
-    if (swapsProfile(e.subagentType, offered.get(e.subagentType)) && registered.has(routed.profile)) {
-      try {
-        spawned = await next({ ...e, model: routed.model, subagentType: routed.profile })
-      } catch {
-        // a hook beneath refused the profile: keep the model only
+    const flight = { prompt: e.prompt, effort: routed.effort }
+    spawning.add(flight)
+    try {
+      // Only a generic agent trades its type for a tool profile; any other keeps its own prompt and tools and gets the model alone.
+      if (swapsProfile(e.subagentType, offered.get(e.subagentType)) && registered.has(routed.profile)) {
+        try {
+          spawned = await next({ ...call, model: routed.model, subagentType: routed.profile })
+        } catch {
+          // a hook beneath refused the profile: keep the model only
+        }
       }
+      if (spawned === undefined || spawned.deny !== undefined) spawned = await next({ ...call, model: routed.model })
+    } finally {
+      spawning.delete(flight)
     }
-    if (spawned === undefined || spawned.deny !== undefined) spawned = await next({ ...e, model: routed.model })
     reserved.delete(e.tool_use_id)
     if (spawned.agentId !== undefined) {
+      agentEfforts.set(spawned.agentId, routed.effort)
+      if (agentEfforts.size > ROUTED_IDS_CAP) agentEfforts.delete(agentEfforts.keys().next().value!)
       active.add(spawned.agentId)
       costed.set(spawned.agentId, { routed: routed.model, parentModel: e.parentModel })
-      if (routed.verifier) pendingVerify.set(spawned.agentId, { tool_use_id: e.tool_use_id, prompt: e.prompt, verifier: routed.verifier, description: e.description })
+      if (routed.verifier) pendingVerify.set(spawned.agentId, { tool_use_id: e.tool_use_id, prompt: e.prompt, verifier: routed.verifier, description: call.description })
     }
     return spawned
   })

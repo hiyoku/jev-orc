@@ -40,6 +40,8 @@ type World = {
   unregistered?: string
   // false: the plugin loads without session.start, as after a reload (an option change)
   start?: boolean
+  // the spawn does not return until this resolves
+  hold?: Promise<void>
 }
 
 const spawnInput = (a: Agent, extra: Partial<AgentSpawnInput> = {}): AgentSpawnInput => ({
@@ -109,6 +111,7 @@ async function world($: Engine, on: On, opts: World = {}) {
     const offered = await $.agent.offer({ agent: e.subagentType, description: '', source: e.provider.plugin === 'engine' ? 'built-in' : 'plugin', provider: e.provider })
     if (!offered.isOffered) throw new Error(`names no agent this call can dispatch: ${e.subagentType}`)
     spawns.push(e)
+    await opts.hold
     return { model: e.model ?? 'inherit', agentId: `a-${e.tool_use_id}` }
   })
   if (opts.start !== false) await $.session.start(START)
@@ -127,10 +130,11 @@ const outlast = async (clock: { advance: (ms: number) => Promise<void> }) => {
 
 const callAgent = ($: Engine, a: Agent) => $.tool.call({ tool: 'Agent', ...a } as never)
 
-test('happy path: effort at tool.call, model and profile at spawn, by tool_use_id', async ($, on) => {
+test('happy path: model and profile at spawn, effort at turn.step, by tool_use_id', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('t1', { prompt: 'x'.repeat(MAX_TASK_CHARS + 50) }))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 't1')).toBe('low')
   expect(w.bodies[0].state.tarefa).toHaveLength(MAX_TASK_CHARS)
   expect(w.bodies[0].state).toMatchObject({ tarefa_cortada: true, agente: { tipo: 'general-purpose' }, descricao: 'read file' })
   expect(w.spawns[0].tool_use_id).toBe('t1')
@@ -153,11 +157,12 @@ test('spawn without a decision is untouched', async ($, on) => {
 })
 
 test('JEV timeout falls back, with fallbackEffort', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on, { isSilent: true })
   const call = callAgent($, agent('slow'))
   await outlast(w.clock)
   await call
-  expect(w.tools[0].effort).toBe('medium')
+  expect(await s.effortOf($, 'slow')).toBe('medium')
   expect(w.spawns[0].model).toBe('sonnet')
   expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
 })
@@ -240,61 +245,69 @@ for (const blank of ['', '   ']) {
 }
 
 test('mode=off touches nothing', { options: { mode: 'off' } }, async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('off'))
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'off')).toBe('high')
   expect(w.bodies).toHaveLength(0)
   expect(w.spawns[0].model).toBeUndefined()
   expect(w.spawns[0].subagentType).toBe('general-purpose')
 })
 
 test('explicit: only [jev]-marked calls are routed, and the marker is removed', { options: { mode: 'explicit' } }, async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('plain'))
   await callAgent($, agent('marked', { description: '[jev] read file' }))
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'plain')).toBe('high')
   expect(w.spawns[0].subagentType).toBe('general-purpose')
-  expect(w.tools[1].effort).toBe('low')
-  expect(w.tools[1].description).toBe('read file')
+  expect(await s.effortOf($, 'marked')).toBe('low')
+  expect(w.spawns[1].description).toBe('read file')
   expect(w.spawns[1].subagentType).toBe('jev-orchestrator:t-read')
   expect(w.bodies).toHaveLength(1)
 })
 
 test('forks and teammates are untouched', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('fork', { subagent_type: 'fork' }))
   await callAgent($, agent('mate', { name: 'scout', team_name: 'crew' }))
-  expect(w.tools.map((t) => t.effort)).toEqual([undefined, undefined])
+  expect(await s.effortOf($, 'fork')).toBe('high')
+  expect(await s.effortOf($, 'mate')).toBe('high')
   expect(w.bodies).toHaveLength(0)
   expect(w.spawns.map((s) => s.subagentType)).toEqual(['fork', 'general-purpose'])
   expect(w.spawns.map((s) => s.model)).toEqual([undefined, undefined])
 })
 
 test('a named subagent that is not a teammate is routed', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('named', { name: 'scout' }))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 'named')).toBe('low')
   expect(w.spawns[0].model).toBe('haiku')
   expect(w.spawns[0].subagentType).toBe('jev-orchestrator:t-read')
 })
 
 test('a type outside the scope is preserved', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('go', { subagent_type: 'go-code-reviewer' }))
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'go')).toBe('high')
   expect(w.spawns[0].subagentType).toBe('go-code-reviewer')
   expect(w.spawns[0].model).toBeUndefined()
 })
 
 test('a profile whose registration failed gets the model only', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on, { unregistered: 't-read' })
   await callAgent($, agent('noprof'))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 'noprof')).toBe('low')
   expect(w.spawns[0].model).toBe('haiku')
   expect(w.spawns[0].subagentType).toBe('general-purpose')
 })
 
 test('concurrent spawns with different tool_use_ids do not mix', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on, { jev: (body) => (body.state.tarefa === 'edit' ? WRITES : READ_ONLY) })
   await Promise.all([callAgent($, agent('r')), callAgent($, agent('g', { prompt: 'edit' }))])
   const byId = Object.fromEntries(w.spawns.map((s) => [s.tool_use_id, s]))
@@ -302,7 +315,7 @@ test('concurrent spawns with different tool_use_ids do not mix', async ($, on) =
   expect(byId.r.subagentType).toBe('jev-orchestrator:t-read')
   expect(byId.g.model).toBe('sonnet')
   expect(byId.g.subagentType).toBe('jev-orchestrator:t-read-edit')
-  expect(w.tools.find((t) => t.tool_use_id === 'g')?.effort).toBe('low')
+  expect(await s.effortOf($, 'g')).toBe('low')
 })
 
 
@@ -317,11 +330,12 @@ test('a spawn this plugin caused, or on its own profile, is its own', () => {
 })
 
 test('a jev-orchestrator:* type does not call the JEV', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   // The call itself is refused beneath: agent.offer hides the profile outside a routed call.
   await callAgent($, agent('own', { subagent_type: 'jev-orchestrator:t-read' })).catch(() => {})
   expect(w.bodies).toHaveLength(0)
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'own')).toBe('high')
 })
 
 test('a repeated tool_use_id is routed once', async ($, on) => {
@@ -604,10 +618,12 @@ function stepper(on: On) {
     efforts.push(e.effort)
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
   })
-  const step = async ($: Engine, turnId: string, model: string, agentId?: string) => {
-    for await (const _ of $.turn.step({ turnId, index: 0, model, effort: 'high', messageCount: 1, agentId } as never));
+  const step = async ($: Engine, turnId: string, model: string, agentId?: string, effort: string | null = 'high') => {
+    for await (const _ of $.turn.step({ turnId, index: 0, model, effort: effort ?? undefined, messageCount: 1, agentId } as never));
   }
-  return { efforts, step }
+  // What a request of the agent spawned for this call runs with; its own effort is 'high'.
+  const effortOf = async ($: Engine, id: string) => (await step($, 't', 'claude-sonnet-5-5', `a-${id}`), efforts.at(-1))
+  return { efforts, step, effortOf }
 }
 
 test('mainEffort is off by default: no JEV call, the prompt keeps its effort', async ($, on) => {
@@ -706,30 +722,34 @@ const ENGINE = { plugin: 'engine', tier: 'core' } as const
 const OTHER = { plugin: 'feature-dev', tier: 'user' } as const
 
 test('builtin scope routes Claude Code\'s own agents and leaves a plugin\'s alone', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await $.agent.offer({ agent: 'Plan', description: 'Software architect agent', source: 'built-in', provider: ENGINE })
   await $.agent.offer({ agent: 'feature-dev:code-reviewer', description: 'Reviews code', source: 'plugin', provider: OTHER })
   await callAgent($, agent('p1', { subagent_type: 'Plan' }))
   await callAgent($, agent('p2', { subagent_type: 'feature-dev:code-reviewer' }))
   expect(w.bodies).toHaveLength(1)
-  expect(w.tools[0].effort).toBe('low')
-  expect(w.tools[1].effort).toBeUndefined()
+  expect(await s.effortOf($, 'p1')).toBe('low')
+  expect(await s.effortOf($, 'p2')).toBe('high')
 })
 
 test('builtin scope leaves a .claude/agents agent alone even under a built-in\'s name', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await $.agent.offer({ agent: 'Explore', description: 'my own explorer', source: 'projectSettings', provider: ENGINE })
   await callAgent($, agent('x1', { subagent_type: 'Explore' }))
   expect(w.bodies).toHaveLength(0)
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'x1')).toBe('high')
 })
 
 test('scope all routes a .claude/agents agent and a plugin agent too', { options: { agentScope: 'all' } }, async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('c1', { subagent_type: 'go-code-reviewer' }))
   await callAgent($, agent('c2', { subagent_type: 'feature-dev:code-reviewer' }))
   expect(w.bodies).toHaveLength(2)
-  expect(w.tools.map((t) => t.effort)).toEqual(['low', 'low'])
+  expect(await s.effortOf($, 'c1')).toBe('low')
+  expect(await s.effortOf($, 'c2')).toBe('low')
 })
 
 test('JEV reads the host\'s listing line beside the agent name, cut to 120 characters', async ($, on) => {
@@ -754,10 +774,11 @@ test('JEV reads the description without the [jev] marker', async ($, on) => {
 })
 
 test('a routed Plan keeps its type and gets the model and the effort', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await $.agent.offer({ agent: 'Plan', description: 'Software architect agent', source: 'built-in', provider: ENGINE })
   await callAgent($, agent('k1', { subagent_type: 'Plan' }))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 'k1')).toBe('low')
   expect(w.spawns[0].subagentType).toBe('Plan')
   expect(w.spawns[0].model).toBe('haiku')
 })
@@ -776,10 +797,57 @@ test('claude is generic: it still trades its type for a tool profile', async ($,
 })
 
 test('scope all: a .claude/agents agent named like a generic one keeps its type', { options: { agentScope: 'all' } }, async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await $.agent.offer({ agent: 'Explore', description: 'my own explorer', source: 'projectSettings', provider: ENGINE })
   await callAgent($, agent('s1', { subagent_type: 'Explore' }))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 's1')).toBe('low')
   expect(w.spawns[0].subagentType).toBe('Explore')
   expect(w.spawns[0].model).toBe('haiku')
+})
+
+test('tool.call hands the host the call as it was made, marker included', async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('same', { description: '[jev] read file' }))
+  expect(w.tools[0]).toMatchObject({ description: '[jev] read file', prompt: 'read README', subagent_type: 'general-purpose' })
+  expect(w.tools[0].effort).toBeUndefined()
+  expect(w.spawns[0].description).toBe('read file')
+})
+
+// An agent that started while its spawn has not returned the id.
+const inFlight = async ($: Engine, on: On) => {
+  const s = stepper(on)
+  let release!: () => void
+  await world($, on, { hold: new Promise<void>((resolve) => (release = resolve)) })
+  const call = callAgent($, agent('t1'))
+  await settle()
+  const start = (agentId: string) => $.turn.start({ text: 'read README', turnId: 't', agentId } as never)
+  return { s, start, finish: async () => (release(), await call) }
+}
+
+test('every step of a routed agent runs at its effort, the first included', async ($, on) => {
+  const { s, start, finish } = await inFlight($, on)
+  await start('a-t1')
+  expect(await s.effortOf($, 't1')).toBe('low')
+  await finish()
+  await $.turn.complete({ ...done, agentId: 'a-t1' })
+  expect(await s.effortOf($, 't1')).toBe('low')
+  expect(await s.effortOf($, 'stranger')).toBe('high')
+})
+
+test('a claim by another agent is dropped once the spawn returns its id', async ($, on) => {
+  const { s, start, finish } = await inFlight($, on)
+  await start('a-other')
+  expect(await s.effortOf($, 'other')).toBe('low')
+  await finish()
+  expect(await s.effortOf($, 'other')).toBe('high')
+  expect(await s.effortOf($, 't1')).toBe('low')
+})
+
+test('a routed agent on a model without effort keeps none', async ($, on) => {
+  const s = stepper(on)
+  await world($, on)
+  await callAgent($, agent('t1'))
+  await s.step($, 't', 'claude-haiku-5-5', 'a-t1', null)
+  expect(s.efforts).toEqual([undefined])
 })
