@@ -186,8 +186,8 @@ Plugin messages (toasts, `/jev-orc` replies, and status line words) follow the C
 |---|---|
 | `ts` | ISO 8601 |
 | `tool_use_id` | id of the Agent call |
-| `description` | description, without the `[jev]` marker |
-| `outcome` | `routed`, `fallback`, `skip`, or `verifier` |
+| `description` | description, without the `[jev]` marker; `main prompt` on the lines of your own prompts (`mainEffort`) |
+| `outcome` | `routed`, `fallback`, `skip`, `verifier`, or `main` |
 | `models` | models (the second is the verifier, if any) |
 | `effort`, `profile` | applied decision |
 | `reasons` | why each choice was made |

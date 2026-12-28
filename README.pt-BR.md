@@ -187,8 +187,8 @@ As mensagens do plugin (toasts, respostas do `/jev-orc` e palavras da status lin
 |---|---|
 | `ts` | ISO 8601 |
 | `tool_use_id` | id da chamada de Agent |
-| `description` | descrição, sem o marcador `[jev]` |
-| `outcome` | `routed`, `fallback`, `skip` ou `verifier` |
+| `description` | descrição, sem o marcador `[jev]`; `main prompt` nas linhas dos seus próprios prompts (`mainEffort`) |
+| `outcome` | `routed`, `fallback`, `skip`, `verifier` ou `main` |
 | `models` | modelos (o segundo é o verificador, se houver) |
 | `effort`, `profile` | decisão aplicada |
 | `reasons` | por que cada escolha foi feita |

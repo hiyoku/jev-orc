@@ -735,6 +735,26 @@ test('mainEffort: without JEV the prompt keeps its effort', { options: { mainEff
   expect(w.files.get(`${HOME}/${LOG_PATH}`)).toContain('"error":"missing_key"')
 })
 
+for (const [name, env, outcome] of [['answered', undefined, 'main'], ['without a key', {}, 'skip']] as const) {
+  test(`mainEffort: at info the log holds no prompt text, ${name}`, { options: { mainEffort: true } }, async ($, on) => {
+    stepper(on)
+    const w = await world($, on, { env })
+    await $.turn.start({ text: 'my password is hunter2', turnId: 'p1' })
+    await settle()
+    expect(w.logLines()[0]).toMatchObject({ description: 'main prompt', outcome })
+    expect(w.files.get(`${HOME}/${LOG_PATH}`)).not.toContain('hunter2')
+  })
+}
+
+test('mainEffort: at debug the prompt text is in jev_request only, cut to 200', { options: { mainEffort: true, logLevel: 'debug' } }, async ($, on) => {
+  stepper(on)
+  const w = await world($, on)
+  const text = 'my password is hunter2'.padEnd(400, '.')
+  await $.turn.start({ text, turnId: 'p2' })
+  await settle()
+  expect(w.logLines()[0]).toMatchObject({ description: 'main prompt', jev_request: { tarefa: text.slice(0, 200) } })
+})
+
 test('maxEffort also caps the main prompt\'s own effort, without mainEffort', { options: { maxEffort: 'medium' } }, async ($, on) => {
   const s = stepper(on)
   const w = await world($, on)

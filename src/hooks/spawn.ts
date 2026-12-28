@@ -152,7 +152,8 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       }
     }
     const task = mainState(e.text, lastAnswer)
-    const entry = { tool_use_id: e.turnId, description: e.text.slice(0, 80), models: [] }
+    // Fixed: the prompt's text reaches the log only in jev_request, at logLevel=debug.
+    const entry = { tool_use_id: e.turnId, description: 'main prompt', models: [] }
     try {
       const { answers, model } = await askJev(jevIo($), task, config, next.signal)
       const effort = desiredEffort(answers)
