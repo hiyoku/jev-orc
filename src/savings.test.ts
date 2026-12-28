@@ -7,7 +7,7 @@ const MILLION = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens
 
 test('cost per model prices all four token kinds', () => {
   expect(near(costOf(MILLION, prices.haiku))).toBe(near(0.1 + 0.5 + 0.01 + 0.125))
-  expect(near(costOf(MILLION, prices.sonnet))).toBe(near(2 + 10 + 0.2 + 2.5))
+  expect(near(costOf(MILLION, prices.sonnet))).toBe(near(2 + 10 + 0.1 + 2.5))
   expect(near(costOf(MILLION, prices.opus))).toBe(near(4 + 20 + 0.2 + 5))
 })
 
@@ -107,7 +107,7 @@ test('abbreviations and rounding', () => {
 
 test('fable is priced and recognised', () => {
   expect(familyOf('claude-fable-5-1')).toBe('fable')
-  expect(near(costOf(MILLION, prices.fable))).toBe(near(10 + 50 + 0.25 + 12.5))
+  expect(near(costOf(MILLION, prices.fable))).toBe(near(8 + 40 + 0.2 + 10))
 })
 
 test('a fixed compare model ignores the parent model', () => {

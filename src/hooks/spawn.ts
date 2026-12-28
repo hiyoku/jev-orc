@@ -36,25 +36,33 @@ type Efforts = { user: string; prompt: string }
 let storeQueue: Promise<unknown> = Promise.resolve()
 
 // A failed state write leaves the old status line and never reaches the routing.
-async function track($: EngineInterface, config: Config, efforts: Efforts, change: (savings: Savings) => Savings) {
+async function track($: EngineInterface, config: Config, efforts: Efforts, unsaved: { jevCalls: number }, change: (savings: Savings) => Savings) {
   try {
     const savings = await update($, SAVINGS, (value) => change(value ?? EMPTY_SAVINGS))
     // ponytail: two sessions writing at once can still drop one from the total or the history; a per-session key read on demand if that matters
     // ponytail: one agent under an unknown parent model nulls the total's estimate for good (addAgent); keep a compared-cost sum if that shows up
     let total: Savings | undefined
     const write = storeQueue.then(async () => {
-      total = change(((await $.store.get(TOTAL_KEY)) as Savings | undefined) ?? EMPTY_SAVINGS)
+      // Only new cost writes the store: any other write could just drop another session's.
+      // shortcut: JEV calls after a load's last finished agent never reach the total; flush at session.end if jevCalls gets shown
+      const added = change(EMPTY_SAVINGS)
+      if (added.agents === 0 && added.tokens === 0) {
+        unsaved.jevCalls += added.jevCalls
+        total = (await $.store.get(TOTAL_KEY)) as Savings | undefined
+        if (total) await $.state.set(TOTAL, total)
+        return
+      }
+      const stored = ((await $.store.get(TOTAL_KEY)) as Savings | undefined) ?? EMPTY_SAVINGS
+      total = change({ ...stored, jevCalls: stored.jevCalls + unsaved.jevCalls })
       await $.store.set(TOTAL_KEY, total)
+      unsaved.jevCalls = 0
       await $.state.set(TOTAL, total)
       // Only a completed agent enters the history; it adds to the held entry because a resumed session's $.state starts from zero.
-      const added = change(EMPTY_SAVINGS)
-      if (added.agents > 0 || added.tokens > 0) {
-        const id = await $.session.id()
-        const now = await $.clock.now()
-        const history = ((await $.store.get(HISTORY_KEY)) as HistoryEntry[] | undefined) ?? []
-        const held = history.find((entry) => entry.session === id)
-        await $.store.set(HISTORY_KEY, recordSession(history, id, now, change({ ...EMPTY_SAVINGS, ...held })))
-      }
+      const id = await $.session.id()
+      const now = await $.clock.now()
+      const history = ((await $.store.get(HISTORY_KEY)) as HistoryEntry[] | undefined) ?? []
+      const held = history.find((entry) => entry.session === id)
+      await $.store.set(HISTORY_KEY, recordSession(history, id, now, change({ ...EMPTY_SAVINGS, ...held })))
     })
     storeQueue = write.catch(() => {})
     try {
@@ -117,6 +125,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
   const effortOf = (id: string) => agentEfforts.get(id) ?? [...spawning].find((s) => s.agentId === id)?.effort
   let warnedMissingKey = false
   const warned = { log: false }
+  const unsaved = { jevCalls: 0 }
   // Oldest-first eviction past the cap: a repeat older than that is routed again.
   const routedIds = new Set<string>()
   // maxAgents counts these plus `reserved`.
@@ -162,7 +171,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       mainEfforts.set(e.turnId, effort)
       const reasons = [`effort ${effort}: median deliberation ${effort}`]
       logTo($, session, config.logLevel, warned, { ...entry, outcome: 'main', effort, reasons, jev: jevNumbers(answers), jev_model: model }, task)
-      await track($, config, efforts, (savings) => ({ ...savings, route: `${text.s.mainRoute}·${effort}`, jevCalls: savings.jevCalls + 1 }))
+      await track($, config, efforts, unsaved, (savings) => ({ ...savings, route: `${text.s.mainRoute}·${effort}`, jevCalls: savings.jevCalls + 1 }))
     } catch (err) {
       // The prompt keeps the user's effort; a missing key toasts once, as for the agents.
       const kind = err instanceof JevError ? err.kind : undefined
@@ -185,7 +194,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       efforts.user = String(e.effort)
       if (String(effort) !== efforts.prompt) {
         efforts.prompt = String(effort)
-        await track($, config, efforts, (savings) => savings)
+        await track($, config, efforts, unsaved, (savings) => savings)
       }
     }
     const result = yield* next(effort === e.effort ? e : { ...e, effort })
@@ -257,7 +266,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     const jev = answers && jevNumbers(answers)
     logTo($, session, config.logLevel, warned, { tool_use_id: e.tool_use_id, description, outcome: fellBack ? 'fallback' : 'routed', models, effort: routed.effort, profile: routed.profile, reasons: routed.reasons, jev, jev_model: jevModel, error }, asked)
     const route = fellBack ? `${text.s.fallback} (${routed.reasons[0]})` : `${routed.model}·${routed.effort}·${routed.profile.replace(PROFILE_MATCHER, '')}`
-    await track($, config, efforts, (savings) => ({ ...savings, route, jevCalls: savings.jevCalls + (answers ? 1 : 0) }))
+    await track($, config, efforts, unsaved, (savings) => ({ ...savings, route, jevCalls: savings.jevCalls + (answers ? 1 : 0) }))
 
     // The engine raises agent.spawn inside this next(); the entry lives only for that call.
     decisions.set(e.tool_use_id, routed)
@@ -330,7 +339,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       // Read before track: the change runs more than once.
       const { isCounted } = cost
       cost.isCounted = true
-      await track($, config, efforts, (savings) => addAgent(savings, usage, cost.routed, cost.parentModel, PRICES, config.compareModel, cost.isVerifier, long, isCounted))
+      await track($, config, efforts, unsaved, (savings) => addAgent(savings, usage, cost.routed, cost.parentModel, PRICES, config.compareModel, cost.isVerifier, long, isCounted))
     }
     const pending = pendingVerify.get(e.agentId)
     pendingVerify.delete(e.agentId)

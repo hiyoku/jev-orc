@@ -635,6 +635,26 @@ test('a turn without a routed agent changes nothing', async ($, on) => {
   expect(w.statuses.at(-1)).toBe('jev ON')
 })
 
+test('a route or an effort change with no finished agent writes no total', async ($, on) => {
+  const s = stepper(on)
+  const w = await world($, on)
+  await callAgent($, agent('n1'))
+  await s.step($, 't', 'claude-sonnet-5-5')
+  expect(w.statuses.at(-1)).toBe('jev ON · haiku·low·t-read — high')
+  expect(w.store.has(TOTAL_KEY)).toBe(false)
+})
+
+test('the JEV calls made before an agent finishes reach the total with it, once', async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('c1'))
+  await callAgent($, agent('c2'))
+  const end = (agentId: string) => $.turn.complete({ ...done, agentId, usage: { ...usage, model: 'claude-haiku-5-5' } })
+  await end('a-c1')
+  expect(w.store.get(TOTAL_KEY)).toMatchObject({ agents: 1, jevCalls: 2 })
+  await end('a-c2')
+  expect(w.store.get(TOTAL_KEY)).toMatchObject({ agents: 2, jevCalls: 2 })
+})
+
 // mainEffort: the test's turn.step hook stands for the API and records the effort each request asked.
 function stepper(on: On) {
   const efforts: unknown[] = []
