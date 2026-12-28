@@ -223,7 +223,7 @@ digitado passa antes pelo JEV e o effort vira o que o JEV escolheu (deliberation
 `maxEffort`. Como nos subagentes, é a mediana das chances que o JEV dá a cada nível, não a média. O JEV também lê a última resposta do agente, para julgar uma continuação curta ("sim", "explica melhor") pelo que ela retoma. O modelo nunca muda: trocá-lo no meio da conversa jogaria
 fora o cache do prompt. Custa uma chamada ao JEV antes de cada prompt, e até cerca de
 24 s de espera quando o JEV não responde (com as novas tentativas). A status line mostra `prompt·<effort>` e o log uma entrada com `"outcome":"main"`; sem o
-JEV, o prompt fica com o seu effort.
+JEV, o prompt fica com o seu effort. Um turno que começa com mensagem de outro agente ou sessão, ou com aviso de tarefa em segundo plano (`<agent-message`, `<cross-session-message`, `<task-notification`), não foi digitado por ninguém: o JEV não é consultado, o turno mantém o seu effort e o log não ganha linha.
 
 ## Privacidade
 

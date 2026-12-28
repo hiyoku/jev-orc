@@ -755,6 +755,27 @@ test('mainEffort: at debug the prompt text is in jev_request only, cut to 200', 
   expect(w.logLines()[0]).toMatchObject({ description: 'main prompt', jev_request: { tarefa: text.slice(0, 200) } })
 })
 
+for (const mark of ['<agent-message from="a-1">', '<task-notification>', '<cross-session-message from="s-2">']) {
+  test(`mainEffort: a turn opening with ${mark} does not ask JEV`, { options: { mainEffort: true } }, async ($, on) => {
+    const s = stepper(on)
+    const w = await world($, on)
+    await $.turn.start({ text: `${mark}\ndone`, turnId: 'h1' })
+    await s.step($, 'h1', 'claude-sonnet-5-5')
+    await settle()
+    expect(w.bodies).toHaveLength(0)
+    expect(s.efforts).toEqual(['high'])
+    expect(w.logLines()).toHaveLength(0)
+  })
+}
+
+test('mainEffort: other host tags, and a mark inside the text, still ask JEV', { options: { mainEffort: true } }, async ($, on) => {
+  stepper(on)
+  const w = await world($, on)
+  const texts = ['<system-reminder>x</system-reminder>\nfix it', '<command-message>commit</command-message>', '<bash-input>ls</bash-input>', 'why <task-notification>?']
+  for (const [i, text] of texts.entries()) await $.turn.start({ text, turnId: `u${i}` })
+  expect(w.bodies.map((b) => b.state.tarefa)).toEqual(texts)
+})
+
 test('maxEffort also caps the main prompt\'s own effort, without mainEffort', { options: { maxEffort: 'medium' } }, async ($, on) => {
   const s = stepper(on)
   const w = await world($, on)

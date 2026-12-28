@@ -221,7 +221,7 @@ run on the session model with your effort. When on (and `mode=auto`), each typed
 JEV first and its effort becomes the one JEV picked (deliberation), capped by `maxEffort`. As for the subagents, that is the median of the chances JEV gives each level, not their average. JEV also reads the agent's last reply, so a short follow-up ("yes", "explain more") is judged by what it picks up. The model never changes: switching it mid-conversation would throw away the
 prompt cache. It costs one JEV call before each prompt, and up to about 24 s of wait when JEV does not answer (retries included). The
 status line shows `prompt·<effort>` and the log an entry with `"outcome":"main"`; without JEV the
-prompt keeps your effort.
+prompt keeps your effort. A turn that opens with a message from another agent or session, or with a background task notice (`<agent-message`, `<cross-session-message`, `<task-notification`), was typed by no one: JEV is not asked, the turn keeps your effort and the log gets no line.
 
 ## Privacy
 

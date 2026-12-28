@@ -13,6 +13,8 @@ import { ready, type Session } from '../session'
 import type { Savings } from '../../types/index'
 
 const MARKER = /^\[jev\]\s*/
+// The host's mark on a turn nobody typed; prompt.submit's isMeta misses task notices.
+const NOT_TYPED = /^<(?:agent-message|task-notification|cross-session-message)[\s>]/
 const DEFAULT_TYPE = 'general-purpose'
 const ROUTED_IDS_CAP = 1000
 // Read by the model, as the error of the refused Agent call.
@@ -143,7 +145,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       if (claim && !agentEfforts.has(e.agentId)) claim.agentId = e.agentId
       return next(e)
     }
-    if (!config.mainEffort || config.mode !== 'auto' || !e.text.trim()) return next(e)
+    if (!config.mainEffort || config.mode !== 'auto' || !e.text.trim() || NOT_TYPED.test(e.text)) return next(e)
     if (lastAnswer === undefined) {
       try {
         lastAnswer = [...(await $.session.messages())].reverse().find((m) => m.role === 'assistant' && m.text.trim())?.text ?? ''
