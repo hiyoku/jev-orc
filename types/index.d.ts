@@ -29,6 +29,8 @@ declare module 'claude-code' {
       /** Every session's savings summed: a copy of the $.store total other plugins can read. */
       total: Savings
       key: KeyStatus
+      /** The effort the main loop's last request ran with. */
+      effort: string
     }
   }
 }

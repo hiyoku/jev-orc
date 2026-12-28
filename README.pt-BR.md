@@ -143,6 +143,15 @@ acima dele o disparo é recusado, e o Claude espera um terminar antes de tentar 
 
 ## Status line
 
+Fora do terminal (no app desktop), o status é uma faixa de uma linha acima do campo de mensagem, nas
+cores do tema e sem ícones Nerd Font: modo (`jev ON`/`jev OFF`), última rota, tokens e custo,
+comparação (`-74% vs opus`: verde quando economiza, cor de aviso quando custa mais), total de todas as
+sessões e o effort do seu prompt. Parte sem dado não aparece; em janela estreita some primeiro o
+total, depois a rota. Sem terminal conectado, o texto da status line é limpo. `showStatus: false`
+esconde os dois.
+
+O resto desta seção descreve a linha do terminal; `statusStyle` só vale nele.
+
 Por padrão (`statusStyle: nerd`) cada parte ganha um ícone Nerd Font e as partes são separadas por
 `│`: ligado, rota, tokens, custo, comparação, total e effort. Exige uma Nerd Font no terminal; sem ela
 os ícones aparecem como quadrados. `statusStyle: plain` é texto puro, sem ícones, e é o que os

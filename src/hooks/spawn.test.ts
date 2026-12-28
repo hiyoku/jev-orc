@@ -42,6 +42,7 @@ type World = {
   // the spawn does not return until this resolves
   hold?: Promise<void>
   slowStore?: boolean
+  kitState?: boolean // the test kit holds $.state, so writes redraw a mounted band
 }
 
 const spawnInput = (a: Agent, extra: Partial<AgentSpawnInput> = {}): AgentSpawnInput => ({
@@ -74,13 +75,15 @@ async function world($: Engine, on: On, opts: World = {}) {
   on('agent.offer', () => ({ isOffered: true }))
   on('ui.toast', (_, e) => (toasts.push(e.text), { value: undefined }))
   on('ui.status', (_, e) => (statuses.push(e.text), { value: undefined }))
-  on('state.get', (_, e) => ({ value: state.get(e.key) ?? { value: undefined, version: 0 } }))
-  on('state.set', (_, e) => {
-    const held = state.get(e.key) ?? { value: undefined, version: 0 }
-    if (e.ifVersion !== undefined && e.ifVersion !== held.version) return { value: { isSet: false, version: held.version } }
-    state.set(e.key, { value: e.value, version: held.version + 1 })
-    return { value: { isSet: true, version: held.version + 1 } }
-  })
+  if (!opts.kitState) {
+    on('state.get', (_, e) => ({ value: state.get(e.key) ?? { value: undefined, version: 0 } }))
+    on('state.set', (_, e) => {
+      const held = state.get(e.key) ?? { value: undefined, version: 0 }
+      if (e.ifVersion !== undefined && e.ifVersion !== held.version) return { value: { isSet: false, version: held.version } }
+      state.set(e.key, { value: e.value, version: held.version + 1 })
+      return { value: { isSet: true, version: held.version + 1 } }
+    })
+  }
   on('store.get', async (_, e) => {
     const value = store.get(e.key)
     if (opts.slowStore) await tick()
@@ -947,4 +950,23 @@ test('a routed agent on a model without effort keeps none', async ($, on) => {
   await callAgent($, agent('t1'))
   await s.step($, 't', 'claude-haiku-5-5', 'a-t1', null)
   expect(s.efforts).toEqual([undefined])
+})
+
+test('the band redraws when an agent ends, the effort moves and the mode changes', async ($, on) => {
+  const s = stepper(on)
+  on('config.set', (_, e) => ({ value: e.value }))
+  const w = await world($, on, { kitState: true })
+  const ui = await $.ui.mount({ plugin: 'jev-orchestrator', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 100, scroll: { offset: 0, bodyRows: 4 }, view: {} } })
+  const shows = async (text: RegExp) => {
+    await w.clock.advance(1000)
+    return (await ui.find({ type: 'Text', text })) !== undefined
+  }
+  expect(await shows(/^\$0\.005$/)).toBe(false)
+  await callAgent($, agent('b1'))
+  await $.turn.complete({ ...done, agentId: 'a-b1', usage: { ...usage, model: 'claude-haiku-5-5' } })
+  expect(await shows(/^\$0\.005$/)).toBe(true)
+  await s.step($, 't', 'claude-sonnet-5-5')
+  expect(await shows(/^high$/)).toBe(true)
+  await $.command.run({ command: 'jev-orc', args: 'off' } as never)
+  expect(await shows(/^jev OFF$/)).toBe(true)
 })

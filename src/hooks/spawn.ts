@@ -9,7 +9,7 @@ import { agentState, mainState, type JevState } from '../jev/state'
 import { jevNumbers, logDecision, type LogEntry, type LogIo } from '../log'
 import { addAgent, EMPTY_SAVINGS, formatStatus, TOTAL_KEY, isLongPrompt, type Usage } from '../savings'
 import { HISTORY_KEY, recordSession, type HistoryEntry } from '../history'
-import { ready, type Session } from '../session'
+import { ready, showFooter, type Session } from '../session'
 import type { Savings } from '../../types/index'
 
 const MARKER = /^\[jev\]\s*/
@@ -28,6 +28,7 @@ const VERIFY_INSTRUCTION =
 const SAVINGS = { plugin: 'jev-orchestrator', key: 'savings' } as const
 // For other plugins to read.
 const TOTAL = { plugin: 'jev-orchestrator', key: 'total' } as const
+const EFFORT = { plugin: 'jev-orchestrator', key: 'effort' } as const
 
 // user: what the main loop's last request asked for (the counterfactual); prompt: what it ran with.
 type Efforts = { user: string; prompt: string }
@@ -36,7 +37,8 @@ type Efforts = { user: string; prompt: string }
 let storeQueue: Promise<unknown> = Promise.resolve()
 
 // A failed state write leaves the old status line and never reaches the routing.
-async function track($: EngineInterface, config: Config, efforts: Efforts, unsaved: { jevCalls: number }, change: (savings: Savings) => Savings) {
+async function track($: EngineInterface, session: Session, efforts: Efforts, unsaved: { jevCalls: number }, change: (savings: Savings) => Savings) {
+  const { config } = session
   try {
     const savings = await update($, SAVINGS, (value) => change(value ?? EMPTY_SAVINGS))
     // ponytail: two sessions writing at once can still drop one from the total or the history; a per-session key read on demand if that matters
@@ -68,7 +70,7 @@ async function track($: EngineInterface, config: Config, efforts: Efforts, unsav
     try {
       await write
     } catch {} // no store: the session's line alone
-    if (config.showStatus) $.ui.status(formatStatus(savings, config.mode, { userEffort: efforts.user, total, promptEffort: efforts.prompt, style: config.statusStyle, compare: config.compareModel }))
+    if (config.showStatus) await showFooter($, session, formatStatus(savings, config.mode, { userEffort: efforts.user, total, promptEffort: efforts.prompt, style: config.statusStyle, compare: config.compareModel }))
   } catch {}
 }
 
@@ -171,7 +173,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       mainEfforts.set(e.turnId, effort)
       const reasons = [`effort ${effort}: median deliberation ${effort}`]
       logTo($, session, config.logLevel, warned, { ...entry, outcome: 'main', effort, reasons, jev: jevNumbers(answers), jev_model: model }, task)
-      await track($, config, efforts, unsaved, (savings) => ({ ...savings, route: `${text.s.mainRoute}·${effort}`, jevCalls: savings.jevCalls + 1 }))
+      await track($, session, efforts, unsaved, (savings) => ({ ...savings, route: `${text.s.mainRoute}·${effort}`, jevCalls: savings.jevCalls + 1 }))
     } catch (err) {
       // The prompt keeps the user's effort; a missing key toasts once, as for the agents.
       const kind = err instanceof JevError ? err.kind : undefined
@@ -194,7 +196,10 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       efforts.user = String(e.effort)
       if (String(effort) !== efforts.prompt) {
         efforts.prompt = String(effort)
-        await track($, config, efforts, unsaved, (savings) => savings)
+        try {
+          await $.state.set(EFFORT, efforts.prompt)
+        } catch {} // the band's copy: the routing does not depend on it
+        await track($, session, efforts, unsaved, (savings) => savings)
       }
     }
     const result = yield* next(effort === e.effort ? e : { ...e, effort })
@@ -266,7 +271,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     const jev = answers && jevNumbers(answers)
     logTo($, session, config.logLevel, warned, { tool_use_id: e.tool_use_id, description, outcome: fellBack ? 'fallback' : 'routed', models, effort: routed.effort, profile: routed.profile, reasons: routed.reasons, jev, jev_model: jevModel, error }, asked)
     const route = fellBack ? `${text.s.fallback} (${routed.reasons[0]})` : `${routed.model}·${routed.effort}·${routed.profile.replace(PROFILE_MATCHER, '')}`
-    await track($, config, efforts, unsaved, (savings) => ({ ...savings, route, jevCalls: savings.jevCalls + (answers ? 1 : 0) }))
+    await track($, session, efforts, unsaved, (savings) => ({ ...savings, route, jevCalls: savings.jevCalls + (answers ? 1 : 0) }))
 
     // The engine raises agent.spawn inside this next(); the entry lives only for that call.
     decisions.set(e.tool_use_id, routed)
@@ -339,7 +344,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       // Read before track: the change runs more than once.
       const { isCounted } = cost
       cost.isCounted = true
-      await track($, config, efforts, unsaved, (savings) => addAgent(savings, usage, cost.routed, cost.parentModel, PRICES, config.compareModel, cost.isVerifier, long, isCounted))
+      await track($, session, efforts, unsaved, (savings) => addAgent(savings, usage, cost.routed, cost.parentModel, PRICES, config.compareModel, cost.isVerifier, long, isCounted))
     }
     const pending = pendingVerify.get(e.agentId)
     pendingVerify.delete(e.agentId)

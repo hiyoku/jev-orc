@@ -3,8 +3,9 @@ import { COMMAND_NAME, changedMessage, deniedMessage, historyMessage, parseJevOr
 import { loadConfig } from '../src/config'
 import { HISTORY_KEY, formatHistory, type HistoryEntry } from '../src/history'
 import { EMPTY_SAVINGS, TOTAL_KEY, formatStatus } from '../src/savings'
-import { createSession, ready, statusView } from '../src/session'
+import { createSession, ready, showFooter, statusView } from '../src/session'
 import { routeAgentSpawns } from '../src/hooks/spawn'
+import { drawBand } from '../src/hooks/band'
 import type { Savings } from '../types/index'
 
 export const register: Register = (on, options) => {
@@ -42,9 +43,25 @@ export const register: Register = (on, options) => {
     try {
       await $.state.set({ plugin: 'jev-orchestrator', key: 'mode' } as const, action.mode)
     } catch {}
-    if (config.showStatus) $.ui.status(formatStatus(savings, action.mode, view(total)))
+    if (config.showStatus) await showFooter($, session, formatStatus(savings, action.mode, view(total)))
     return { text: changedMessage(text.s, config.mode, action.mode) }
   })
 
+  // the desktop app joins and leaves after session.start; the terminal raises neither
+  on('session.attach', async ($, e, next) => {
+    const result = await next(e)
+    await ready($, session)
+    await showFooter($, session, session.line)
+    return result
+  })
+
+  on('session.detach', async ($, e, next) => {
+    const result = await next(e)
+    await ready($, session)
+    await showFooter($, session, session.line)
+    return result
+  })
+
   routeAgentSpawns(on, config, session)
+  drawBand(on, config, session)
 }

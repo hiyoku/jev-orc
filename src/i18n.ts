@@ -38,6 +38,8 @@ export const STRINGS = {
     toastLog: 'JEV: failed to write the decision log',
     // Status line label of the effort JEV picked for the user's own prompt (mainEffort).
     mainRoute: 'prompt',
+    bandTotal: 'total',
+    bandEffort: 'effort',
     toastVerifierProfile: (profile: string) => `JEV: verifier not started: profile ${profile} missing`,
     toastVerifierMax: 'JEV: verifier not started: agent limit reached',
     toastVerifierDenied: (deny: string) => `JEV: verifier refused: ${deny}`,
@@ -66,6 +68,8 @@ export const STRINGS = {
       'JEV: chave ausente, usando o fallback; defina a chave em /plugin → Installed → jev-orchestrator → Configure options, ou em TYPESAFE_API_KEY',
     toastLog: 'JEV: falha ao gravar o log de decisões',
     mainRoute: 'prompt',
+    bandTotal: 'total',
+    bandEffort: 'effort',
     toastVerifierProfile: (profile: string) => `JEV: verificador não disparado: perfil ${profile} ausente`,
     toastVerifierMax: 'JEV: verificador não disparado: limite de agentes atingido',
     toastVerifierDenied: (deny: string) => `JEV: verificador recusado: ${deny}`,

@@ -142,6 +142,15 @@ is refused, and Claude waits for one to finish before trying again.
 
 ## Status line
 
+Outside the terminal (the desktop app), the status is a one-line band above the prompt, in the
+theme's colors and without Nerd Font icons: mode (`jev ON`/`jev OFF`), last route, tokens and cost,
+comparison (`-74% vs opus`: green when it saves, warning color when it costs more), total of all
+sessions, and your prompt's effort. A part with no data is hidden; in a narrow window the total goes
+first, then the route. With no terminal attached, the status line text is cleared. `showStatus: false`
+hides both.
+
+The rest of this section describes the terminal line; `statusStyle` applies only there.
+
 By default (`statusStyle: nerd`) each part gets a Nerd Font icon and the parts are split by `│`:
 power, route, tokens, cost, comparison, total, and effort. It needs a Nerd Font in the terminal;
 without one the icons show as squares. `statusStyle: plain` is plain text with no icons, and is what

@@ -18,6 +18,8 @@ export type Session = {
   // plugin.json's version, read by the setup: $.plugin carries only the name and the root.
   version?: string
   loaded?: Promise<void>
+  // the footer's latest text, for a surface that joins or leaves
+  line?: string
 }
 
 export function createSession(config: Config, options: PluginOptions, warnings: readonly Warning[]): Session {
@@ -30,6 +32,16 @@ export const statusView = (config: Config, total?: Savings) => ({ total, style: 
 // A reload runs register again without session.start, so each load's first hook runs the setup.
 export function ready($: EngineInterface, session: Session): Promise<void> {
   return (session.loaded ??= setUp($, session))
+}
+
+// $.ui.status sends one text to every surface: cleared when only the band can show it. Unknown surfaces keep it.
+export async function showFooter($: EngineInterface, session: Session, line: string | undefined) {
+  session.line = line
+  let surfaces: readonly string[] = []
+  try {
+    surfaces = await $.session.surfaces()
+  } catch {}
+  $.ui.status(surfaces.length > 0 && !surfaces.includes('terminal') ? undefined : session.line)
 }
 
 async function setUp($: EngineInterface, session: Session): Promise<void> {
@@ -79,5 +91,5 @@ async function setUp($: EngineInterface, session: Session): Promise<void> {
     await $.state.set({ plugin: 'jev-orchestrator', key: 'key' } as const, { source, env, endpoint: new URL(config.endpoint).host })
   } catch {} // no env, or an endpoint URL fails to parse: no key entry, mode and total stay
   // Off: clear a line an earlier load drew, which a reload leaves on screen.
-  $.ui.status(config.showStatus ? formatStatus(value ?? EMPTY_SAVINGS, config.mode, statusView(config, total)) : undefined)
+  await showFooter($, session, config.showStatus ? formatStatus(value ?? EMPTY_SAVINGS, config.mode, statusView(config, total)) : undefined)
 }
