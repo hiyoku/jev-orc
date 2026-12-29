@@ -192,6 +192,18 @@ test('a planner or reviewer gets no edit tools, routed or on the fallback', asyn
   expect(w.registers).toContain('t-read-shell-web-docs-browser')
 })
 
+test('Explore never gets edit tools, whatever JEV or the description says', async ($, on) => {
+  let isDown = false
+  const w = await world($, on, { jev: () => (isDown ? {} : WRITES) })
+  await callAgent($, agent('x1', { subagent_type: 'Explore' }))
+  await callAgent($, agent('x2', { subagent_type: 'Explore', description: '[jev] 01 implementer: slugify' }))
+  isDown = true
+  await callAgent($, agent('x3', { subagent_type: 'Explore' }))
+  const profiles = w.spawns.map((s) => s.subagentType)
+  expect(profiles).toEqual(['jev-orchestrator:t-read', 'jev-orchestrator:t-read-shell', 'jev-orchestrator:t-read-shell-web-docs-browser'])
+  for (const profile of profiles) expect(w.registers).toContain(profile.replace('jev-orchestrator:', ''))
+})
+
 test('missing key: fallback and a single toast', async ($, on) => {
   const w = await world($, on, { env: {} })
   await callAgent($, agent('k1'))
@@ -486,6 +498,37 @@ test('a haiku request past 100k prompt tokens is costed at 5x', async ($, on) =>
   expect(Math.round((w.state.get('savings')?.value as { cost: number }).cost * 1e6)).toBe(15125)
 })
 
+test('only the long haiku requests pay 5x, each once, and a woken agent does not pay them again', async ($, on) => {
+  const of = (input_tokens: number) => ({ input_tokens, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'claude-haiku-5-5' })
+  let request = of(0)
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: request }
+  })
+  const w = await world($, on)
+  await callAgent($, agent('mix'))
+  const turn = async (...inputs: number[]) => {
+    for (const input of inputs) {
+      request = of(input)
+      for await (const _ of $.turn.step({ turnId: 't', index: 0, model: request.model, messageCount: 1, agentId: 'a-mix' } as never));
+    }
+    await $.turn.complete({ ...done, agentId: 'a-mix', usage: of(inputs.reduce((a, b) => a + b)) })
+  }
+  await turn(10_000, 200_000, 200_000)
+  await turn(10_000)
+  expect(Math.round((w.state.get('savings')?.value as { cost: number }).cost * 1e6)).toBe(202_000)
+})
+
+test('on the desktop alone the text stays cleared after an agent and /jev-orc', async ($, on) => {
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('config.set', (_, e) => ({ value: e.value }))
+  const w = await world($, on)
+  await callAgent($, agent('d1'))
+  await $.turn.complete({ ...done, agentId: 'a-d1', usage: { ...usage, model: 'claude-haiku-5-5' } })
+  await $.command.run({ command: 'jev-orc', args: 'off' } as never)
+  // the setup, the route, the finished agent and the command
+  expect(w.statuses).toEqual([undefined, undefined, undefined, undefined])
+})
+
 test('showStatus false: no status line, the mode and the total still reach $.state', { options: { showStatus: false } }, async ($, on) => {
   const w = await world($, on)
   await callAgent($, agent('s1'))
@@ -778,7 +821,7 @@ test('mainEffort: at debug the prompt text is in jev_request only, cut to 200', 
   expect(w.logLines()[0]).toMatchObject({ description: 'main prompt', jev_request: { tarefa: text.slice(0, 200) } })
 })
 
-for (const mark of ['<agent-message from="a-1">', '<task-notification>', '<cross-session-message from="s-2">']) {
+for (const mark of ['<agent-message from="a-1">', '<task-notification>', '<cross-session-message from="s-2">', '<channel source="slack">', '<teammate-message>', ' <task-notification>']) {
   test(`mainEffort: a turn opening with ${mark} does not ask JEV`, { options: { mainEffort: true } }, async ($, on) => {
     const s = stepper(on)
     const w = await world($, on)
@@ -921,7 +964,7 @@ const inFlight = async ($: Engine, on: On) => {
   await world($, on, { hold: new Promise<void>((resolve) => (release = resolve)) })
   const call = callAgent($, agent('t1'))
   await settle()
-  const start = (agentId: string) => $.turn.start({ text: 'read README', turnId: 't', agentId } as never)
+  const start = (agentId: string, text = 'read README') => $.turn.start({ text, turnId: 't', agentId } as never)
   return { s, start, finish: async () => (release(), await call) }
 }
 
@@ -942,6 +985,30 @@ test('a claim by another agent is dropped once the spawn returns its id', async 
   await finish()
   expect(await s.effortOf($, 'other')).toBe('high')
   expect(await s.effortOf($, 't1')).toBe('low')
+})
+
+test('an agent with another prompt does not take the effort of a spawn in flight', async ($, on) => {
+  const { s, start, finish } = await inFlight($, on)
+  await start('a-other', 'another task')
+  await start('a-t1')
+  expect(await s.effortOf($, 'other')).toBe('high')
+  expect(await s.effortOf($, 't1')).toBe('low')
+  await finish()
+})
+
+test('a routed agent woken with the same prompt does not take the effort of a new spawn', async ($, on) => {
+  const s = stepper(on)
+  const opts: World = {}
+  await world($, on, opts)
+  await callAgent($, agent('t1'))
+  let release!: () => void
+  opts.hold = new Promise<void>((resolve) => (release = resolve))
+  const call = callAgent($, agent('t2'))
+  await settle()
+  for (const agentId of ['a-t1', 'a-t2']) await $.turn.start({ text: 'read README', turnId: 't', agentId } as never)
+  expect(await s.effortOf($, 't2')).toBe('low')
+  release()
+  await call
 })
 
 test('a routed agent on a model without effort keeps none', async ($, on) => {

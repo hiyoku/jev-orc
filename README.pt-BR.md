@@ -77,8 +77,8 @@ flowchart LR
   E --> G["turn.step aplica o effort<br/>em todo passo"]
 ```
 
-- `tool.call` (Agent) consulta o JEV e repassa a chamada sem mudança, para o modo automático executar a chamada que revisou.
-- `agent.spawn`, correlacionado por `tool_use_id`, aplica o modelo e o perfil de tools, e mostra a tarefa sem `[jev]`.
+- `tool.call` (Agent) consulta o JEV e repassa a chamada sem mudança, porque o modo automático recusa uma chamada mudada depois da revisão.
+- `agent.spawn`, correlacionado por `tool_use_id`, aplica o modelo e o perfil de tools, e mostra a tarefa sem `[jev]`. O modo automático não vê essa troca; um agente `Explore`, que só lê, nunca recebe as tools de edição.
 - `turn.step` aplica o effort em todo passo daquele agente, pelo `agentId`. Depois de um reload do plugin (mudança de opção), os agentes já em execução voltam ao próprio effort.
 - Um spawn roteado com a descrição `[jev] NN planner: ...` ou `[jev] NN reviewer: ...` recebe um perfil
   sem as tools de edição (Edit, Write, NotebookEdit), seja qual for a resposta do JEV e também no
@@ -232,7 +232,7 @@ digitado passa antes pelo JEV e o effort vira o que o JEV escolheu (deliberation
 `maxEffort`. Como nos subagentes, é a mediana das chances que o JEV dá a cada nível, não a média. O JEV também lê a última resposta do agente, para julgar uma continuação curta ("sim", "explica melhor") pelo que ela retoma. O modelo nunca muda: trocá-lo no meio da conversa jogaria
 fora o cache do prompt. Custa uma chamada ao JEV antes de cada prompt, e até cerca de
 24 s de espera quando o JEV não responde (com as novas tentativas). A status line mostra `prompt·<effort>` e o log uma entrada com `"outcome":"main"`; sem o
-JEV, o prompt fica com o seu effort. Um turno que começa com mensagem de outro agente ou sessão, ou com aviso de tarefa em segundo plano (`<agent-message`, `<cross-session-message`, `<task-notification`), não foi digitado por ninguém: o JEV não é consultado, o turno mantém o seu effort e o log não ganha linha.
+JEV, o prompt fica com o seu effort. Um turno que começa com mensagem de outro agente, sessão, canal ou colega de equipe, ou com aviso de tarefa em segundo plano (`<agent-message`, `<cross-session-message`, `<channel`, `<teammate-message`, `<task-notification`), não foi digitado por ninguém: o JEV não é consultado, o turno mantém o seu effort e o log não ganha linha.
 
 ## Privacidade
 

@@ -37,12 +37,13 @@ const GROUP_QUESTIONS = [
 
 // The run skill's `NN planner:` and `NN reviewer:` never edit; matched after the [jev] marker is removed.
 const NO_EDIT_ROLE = /^\d+\s+(planner|reviewer):/i
-export const mayEdit = (description: string) => !NO_EDIT_ROLE.test(description)
+// Nor does Explore: it is read-only, and auto mode reviewed the call as such.
+export const mayEdit = (description: string, type = '') => type !== 'Explore' && !NO_EDIT_ROLE.test(description)
 // The implementer edits and verifies; the reviewer reads the diff and runs the tests.
 const ALWAYS: Partial<Record<ToolGroup, RegExp>> = { edit: /^\d+\s+implementer:/i, shell: /^\d+\s+(implementer|reviewer):/i }
 
-export function decide(answers: JevAnswers, config: Config, description = ''): Decision {
-  const toolGroups = groupsOf(answers, description)
+export function decide(answers: JevAnswers, config: Config, description = '', type = ''): Decision {
+  const toolGroups = groupsOf(answers, description, type)
   const writes = toolGroups.includes('edit')
   const profile: Profile = writes ? 'general' : 'explore'
   const model = projectModel(desiredTier(answers), config)
@@ -61,10 +62,10 @@ export function decide(answers: JevAnswers, config: Config, description = ''): D
   return { models: verifier ? [model, verifier] : [model], effort, toolGroups, profile, reasons }
 }
 
-function groupsOf(answers: JevAnswers, description: string): ToolGroup[] {
+function groupsOf(answers: JevAnswers, description: string, type: string): ToolGroup[] {
   const groups = GROUP_QUESTIONS.filter(([question, group]) => {
-    if (ALWAYS[group]?.test(description)) return true
-    return answers[question].noul >= GROUP_THRESHOLDS[group] && (group !== 'edit' || mayEdit(description))
+    if (group === 'edit' && !mayEdit(description, type)) return false
+    return ALWAYS[group]?.test(description) || answers[question].noul >= GROUP_THRESHOLDS[group]
   }).map(([, group]) => group)
   return ['read', ...groups]
 }

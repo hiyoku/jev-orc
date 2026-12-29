@@ -77,8 +77,8 @@ flowchart LR
   E --> G["turn.step applies the effort<br/>on every step"]
 ```
 
-- `tool.call` (Agent) queries JEV and passes the call on unchanged, so auto mode runs the call it reviewed.
-- `agent.spawn`, correlated by `tool_use_id`, applies the model and the tool profile, and shows the task without `[jev]`.
+- `tool.call` (Agent) queries JEV and passes the call on unchanged, since auto mode refuses a call changed after its review.
+- `agent.spawn`, correlated by `tool_use_id`, applies the model and the tool profile, and shows the task without `[jev]`. Auto mode does not see this change; an `Explore` agent, read-only, never gets the edit tools.
 - `turn.step` applies the effort to every step of that agent, by `agentId`. After a plugin reload (an option change), agents already running go back to their own effort.
 - A routed spawn described as `[jev] NN planner: ...` or `[jev] NN reviewer: ...` gets a profile without
   the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. The
@@ -230,7 +230,7 @@ run on the session model with your effort. When on (and `mode=auto`), each typed
 JEV first and its effort becomes the one JEV picked (deliberation), capped by `maxEffort`. As for the subagents, that is the median of the chances JEV gives each level, not their average. JEV also reads the agent's last reply, so a short follow-up ("yes", "explain more") is judged by what it picks up. The model never changes: switching it mid-conversation would throw away the
 prompt cache. It costs one JEV call before each prompt, and up to about 24 s of wait when JEV does not answer (retries included). The
 status line shows `prompt·<effort>` and the log an entry with `"outcome":"main"`; without JEV the
-prompt keeps your effort. A turn that opens with a message from another agent or session, or with a background task notice (`<agent-message`, `<cross-session-message`, `<task-notification`), was typed by no one: JEV is not asked, the turn keeps your effort and the log gets no line.
+prompt keeps your effort. A turn that opens with a message from another agent, session, channel or teammate, or with a background task notice (`<agent-message`, `<cross-session-message`, `<channel`, `<teammate-message`, `<task-notification`), was typed by no one: JEV is not asked, the turn keeps your effort and the log gets no line.
 
 ## Privacy
 

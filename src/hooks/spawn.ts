@@ -14,9 +14,14 @@ import type { Savings } from '../../types/index'
 
 const MARKER = /^\[jev\]\s*/
 // The host's mark on a turn nobody typed; prompt.submit's isMeta misses task notices.
-const NOT_TYPED = /^<(?:agent-message|task-notification|cross-session-message)[\s>]/
+const NOT_TYPED = /^\s*<(?:agent-message|task-notification|cross-session-message|teammate-message|channel)[\s>]/
 const DEFAULT_TYPE = 'general-purpose'
 const ROUTED_IDS_CAP = 1000
+// Oldest out past the cap, so a long session does not grow it for good.
+function hold<V>(map: Map<string, V>, id: string, value: V) {
+  map.set(id, value)
+  if (map.size > ROUTED_IDS_CAP) map.delete(map.keys().next().value!)
+}
 // Read by the model, as the error of the refused Agent call.
 const limitMessage = (max: number) =>
   `jev-orchestrator: ${max} agents are already running, the limit the user set (maxAgents). The task did not fail and nothing was started: wait for one of them to finish, then make this same Agent call again.`
@@ -215,10 +220,10 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     return next(e)
   })
 
-  const fallback = (reason: string, description: string): Routed => ({
+  const fallback = (reason: string, description: string, type: string): Routed => ({
     model: config.fallback.model,
     effort: config.fallback.effort,
-    profile: fallbackProfileFor(description),
+    profile: fallbackProfileFor(description, type),
     reasons: [reason],
   })
 
@@ -255,7 +260,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       const task = agentState(e.prompt, type, hintFor(type, offered.get(type), config.agentHints), description)
       asked = task
       ;({ answers, model: jevModel } = await askJev(jevIo($), task, config, next.signal))
-      const decision = decide(answers, config, description)
+      const decision = decide(answers, config, description, type)
       routed = { model: decision.models[0], verifier: decision.models[1], effort: decision.effort, profile: profileFor(decision), reasons: decision.reasons }
     } catch (err) {
       if (err instanceof JevError && err.kind === 'missing_key' && !warnedMissingKey) {
@@ -264,7 +269,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
       }
       if (err instanceof JevError) error = err.kind
       fellBack = true
-      routed = fallback(error ?? (err instanceof Error ? err.message : String(err)), description)
+      routed = fallback(error ?? (err instanceof Error ? err.message : String(err)), description, type)
     }
 
     const models =routed.verifier ? [routed.model, routed.verifier] : [routed.model]
@@ -312,10 +317,9 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
     }
     reserved.delete(e.tool_use_id)
     if (spawned.agentId !== undefined) {
-      agentEfforts.set(spawned.agentId, routed.effort)
-      if (agentEfforts.size > ROUTED_IDS_CAP) agentEfforts.delete(agentEfforts.keys().next().value!)
+      hold(agentEfforts, spawned.agentId, routed.effort)
       active.add(spawned.agentId)
-      costed.set(spawned.agentId, { routed: routed.model, parentModel: e.parentModel })
+      hold(costed, spawned.agentId, { routed: routed.model, parentModel: e.parentModel })
       if (routed.verifier) pendingVerify.set(spawned.agentId, { tool_use_id: e.tool_use_id, prompt: e.prompt, verifier: routed.verifier, description: call.description })
     }
     return spawned
@@ -367,7 +371,7 @@ export function routeAgentSpawns(on: On, config: Config, session: Session) {
         if (spawned.deny !== undefined) return $.ui.toast(text.s.toastVerifierDenied(spawned.deny))
         if (spawned.agentId !== undefined) {
           active.add(spawned.agentId)
-          costed.set(spawned.agentId, { routed: verifier, isVerifier: true })
+          hold(costed, spawned.agentId, { routed: verifier, isVerifier: true })
         }
         logTo($, session, config.logLevel, warned, { tool_use_id, description, outcome: 'verifier', models: [verifier], profile: VERIFY_PROFILE, reasons: [] })
       } finally {

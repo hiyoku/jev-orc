@@ -8,10 +8,13 @@ type Piece = { text: string; color?: string; dim?: boolean; bold?: boolean }
 type Part = { key: string; pieces: Piece[] }
 
 // The status outside the terminal. Reading $.state redraws it; nothing may be written while drawing.
-export function drawBand(on: On, config: Config, { text }: Session) {
+export function drawBand(on: On, config: Config, session: Session) {
+  const { text } = session
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.surface === 'terminal' || e.props.hasSurvey || !config.showStatus) return next(e)
-    const mode = (await $.state.get({ plugin: 'jev-orchestrator', key: 'mode' } as const)).value ?? config.mode
+    // Until this load's setup runs, the held mode is the previous load's.
+    const held = (await $.state.get({ plugin: 'jev-orchestrator', key: 'mode' } as const)).value
+    const mode = (session.loaded && held) || config.mode
     const savings = (await $.state.get({ plugin: 'jev-orchestrator', key: 'savings' } as const)).value
     const total = (await $.state.get({ plugin: 'jev-orchestrator', key: 'total' } as const)).value
     const effort = (await $.state.get({ plugin: 'jev-orchestrator', key: 'effort' } as const)).value

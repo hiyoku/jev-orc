@@ -26,8 +26,9 @@ test('band: no agent yet shows the mode alone', async ($, on) => {
   expect(await b.ui.find({ text: /\?|null|\$0\.00/ })).toBeUndefined()
 })
 
-test('band: off keeps the dim dot, jev OFF and the effort', async ($, on) => {
-  const b = await band($, on, { ...HELD, mode: 'off' })
+// HELD still says auto, as a reload by /config leaves it until the setup runs.
+test('band: off keeps the dim dot, jev OFF and the effort', { options: { mode: 'off' } }, async ($, on) => {
+  const b = await band($, on)
   expect(b.keys).toEqual(['mode', 'effort'])
   expect((await b.leaf(/^● $/))?.color).toBe('inactive')
   expect((await b.leaf(/^jev OFF$/))?.dimColor).toBe(true)
