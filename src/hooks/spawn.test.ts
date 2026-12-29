@@ -8,7 +8,7 @@ import { HISTORY_KEY, type HistoryEntry } from '../history'
 import { isOwnSpawn } from './spawn'
 import { MAX_TASK_CHARS, type JevState } from '../jev/state'
 
-// The world's status line is plain, so the strings below stay as they were; a test's own options win.
+// Plain status line for the expected strings; a test's own options win.
 const test: typeof baseTest = ((name: string, a: any, b?: any) =>
   typeof a === 'function'
     ? baseTest(name, { options: { statusStyle: 'plain' } }, a)
@@ -35,11 +35,14 @@ type JevBody = { state: JevState }
 type World = {
   env?: Record<string, string>
   jev?: (body: JevBody) => Promise<unknown> | unknown
-  // JEV never answers
   isSilent?: boolean
   unregistered?: string
   // false: the plugin loads without session.start, as after a reload (an option change)
   start?: boolean
+  // the spawn does not return until this resolves
+  hold?: Promise<void>
+  slowStore?: boolean
+  kitState?: boolean // the test kit holds $.state, so writes redraw a mounted band
 }
 
 const spawnInput = (a: Agent, extra: Partial<AgentSpawnInput> = {}): AgentSpawnInput => ({
@@ -48,8 +51,7 @@ const spawnInput = (a: Agent, extra: Partial<AgentSpawnInput> = {}): AgentSpawnI
   parentModel: 'claude-haiku-5-5', background: true, fork: a.subagent_type === 'fork', ...extra,
 })
 
-// The test's hooks stand for the engine: profile registration, the Agent tool (which raises
-// agent.spawn and, as core does, refuses a type agent.offer hides), the JEV endpoint and toasts.
+// The Agent tool raises agent.spawn and, as core does, refuses a type agent.offer hides.
 async function world($: Engine, on: On, opts: World = {}) {
   const tools: Agent[] = []
   const spawns: AgentSpawnInput[] = []
@@ -73,14 +75,20 @@ async function world($: Engine, on: On, opts: World = {}) {
   on('agent.offer', () => ({ isOffered: true }))
   on('ui.toast', (_, e) => (toasts.push(e.text), { value: undefined }))
   on('ui.status', (_, e) => (statuses.push(e.text), { value: undefined }))
-  on('state.get', (_, e) => ({ value: state.get(e.key) ?? { value: undefined, version: 0 } }))
-  on('state.set', (_, e) => {
-    const held = state.get(e.key) ?? { value: undefined, version: 0 }
-    if (e.ifVersion !== undefined && e.ifVersion !== held.version) return { value: { isSet: false, version: held.version } }
-    state.set(e.key, { value: e.value, version: held.version + 1 })
-    return { value: { isSet: true, version: held.version + 1 } }
+  if (!opts.kitState) {
+    on('state.get', (_, e) => ({ value: state.get(e.key) ?? { value: undefined, version: 0 } }))
+    on('state.set', (_, e) => {
+      const held = state.get(e.key) ?? { value: undefined, version: 0 }
+      if (e.ifVersion !== undefined && e.ifVersion !== held.version) return { value: { isSet: false, version: held.version } }
+      state.set(e.key, { value: e.value, version: held.version + 1 })
+      return { value: { isSet: true, version: held.version + 1 } }
+    })
+  }
+  on('store.get', async (_, e) => {
+    const value = store.get(e.key)
+    if (opts.slowStore) await tick()
+    return { value }
   })
-  on('store.get', (_, e) => ({ value: store.get(e.key) }))
   on('store.set', (_, e) => (store.set(e.key, e.value), { value: undefined }))
   on('session.id', () => ({ value: 'session-1' }))
   on('fs.exists', (_, e) => ({ value: files.has(e.path) }))
@@ -109,6 +117,7 @@ async function world($: Engine, on: On, opts: World = {}) {
     const offered = await $.agent.offer({ agent: e.subagentType, description: '', source: e.provider.plugin === 'engine' ? 'built-in' : 'plugin', provider: e.provider })
     if (!offered.isOffered) throw new Error(`names no agent this call can dispatch: ${e.subagentType}`)
     spawns.push(e)
+    await opts.hold
     return { model: e.model ?? 'inherit', agentId: `a-${e.tool_use_id}` }
   })
   if (opts.start !== false) await $.session.start(START)
@@ -127,10 +136,11 @@ const outlast = async (clock: { advance: (ms: number) => Promise<void> }) => {
 
 const callAgent = ($: Engine, a: Agent) => $.tool.call({ tool: 'Agent', ...a } as never)
 
-test('happy path: effort at tool.call, model and profile at spawn, by tool_use_id', async ($, on) => {
+test('happy path: model and profile at spawn, effort at turn.step, by tool_use_id', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('t1', { prompt: 'x'.repeat(MAX_TASK_CHARS + 50) }))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 't1')).toBe('low')
   expect(w.bodies[0].state.tarefa).toHaveLength(MAX_TASK_CHARS)
   expect(w.bodies[0].state).toMatchObject({ tarefa_cortada: true, agente: { tipo: 'general-purpose' }, descricao: 'read file' })
   expect(w.spawns[0].tool_use_id).toBe('t1')
@@ -153,11 +163,12 @@ test('spawn without a decision is untouched', async ($, on) => {
 })
 
 test('JEV timeout falls back, with fallbackEffort', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on, { isSilent: true })
   const call = callAgent($, agent('slow'))
   await outlast(w.clock)
   await call
-  expect(w.tools[0].effort).toBe('medium')
+  expect(await s.effortOf($, 'slow')).toBe('medium')
   expect(w.spawns[0].model).toBe('sonnet')
   expect(w.spawns[0].subagentType).toBe(FALLBACK_PROFILE)
 })
@@ -179,6 +190,18 @@ test('a planner or reviewer gets no edit tools, routed or on the fallback', asyn
     FALLBACK_PROFILE,
   ])
   expect(w.registers).toContain('t-read-shell-web-docs-browser')
+})
+
+test('Explore never gets edit tools, whatever JEV or the description says', async ($, on) => {
+  let isDown = false
+  const w = await world($, on, { jev: () => (isDown ? {} : WRITES) })
+  await callAgent($, agent('x1', { subagent_type: 'Explore' }))
+  await callAgent($, agent('x2', { subagent_type: 'Explore', description: '[jev] 01 implementer: slugify' }))
+  isDown = true
+  await callAgent($, agent('x3', { subagent_type: 'Explore' }))
+  const profiles = w.spawns.map((s) => s.subagentType)
+  expect(profiles).toEqual(['jev-orchestrator:t-read', 'jev-orchestrator:t-read-shell', 'jev-orchestrator:t-read-shell-web-docs-browser'])
+  for (const profile of profiles) expect(w.registers).toContain(profile.replace('jev-orchestrator:', ''))
 })
 
 test('missing key: fallback and a single toast', async ($, on) => {
@@ -240,61 +263,69 @@ for (const blank of ['', '   ']) {
 }
 
 test('mode=off touches nothing', { options: { mode: 'off' } }, async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('off'))
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'off')).toBe('high')
   expect(w.bodies).toHaveLength(0)
   expect(w.spawns[0].model).toBeUndefined()
   expect(w.spawns[0].subagentType).toBe('general-purpose')
 })
 
 test('explicit: only [jev]-marked calls are routed, and the marker is removed', { options: { mode: 'explicit' } }, async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('plain'))
   await callAgent($, agent('marked', { description: '[jev] read file' }))
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'plain')).toBe('high')
   expect(w.spawns[0].subagentType).toBe('general-purpose')
-  expect(w.tools[1].effort).toBe('low')
-  expect(w.tools[1].description).toBe('read file')
+  expect(await s.effortOf($, 'marked')).toBe('low')
+  expect(w.spawns[1].description).toBe('read file')
   expect(w.spawns[1].subagentType).toBe('jev-orchestrator:t-read')
   expect(w.bodies).toHaveLength(1)
 })
 
 test('forks and teammates are untouched', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('fork', { subagent_type: 'fork' }))
   await callAgent($, agent('mate', { name: 'scout', team_name: 'crew' }))
-  expect(w.tools.map((t) => t.effort)).toEqual([undefined, undefined])
+  expect(await s.effortOf($, 'fork')).toBe('high')
+  expect(await s.effortOf($, 'mate')).toBe('high')
   expect(w.bodies).toHaveLength(0)
   expect(w.spawns.map((s) => s.subagentType)).toEqual(['fork', 'general-purpose'])
   expect(w.spawns.map((s) => s.model)).toEqual([undefined, undefined])
 })
 
 test('a named subagent that is not a teammate is routed', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('named', { name: 'scout' }))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 'named')).toBe('low')
   expect(w.spawns[0].model).toBe('haiku')
   expect(w.spawns[0].subagentType).toBe('jev-orchestrator:t-read')
 })
 
 test('a type outside the scope is preserved', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('go', { subagent_type: 'go-code-reviewer' }))
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'go')).toBe('high')
   expect(w.spawns[0].subagentType).toBe('go-code-reviewer')
   expect(w.spawns[0].model).toBeUndefined()
 })
 
 test('a profile whose registration failed gets the model only', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on, { unregistered: 't-read' })
   await callAgent($, agent('noprof'))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 'noprof')).toBe('low')
   expect(w.spawns[0].model).toBe('haiku')
   expect(w.spawns[0].subagentType).toBe('general-purpose')
 })
 
 test('concurrent spawns with different tool_use_ids do not mix', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on, { jev: (body) => (body.state.tarefa === 'edit' ? WRITES : READ_ONLY) })
   await Promise.all([callAgent($, agent('r')), callAgent($, agent('g', { prompt: 'edit' }))])
   const byId = Object.fromEntries(w.spawns.map((s) => [s.tool_use_id, s]))
@@ -302,14 +333,10 @@ test('concurrent spawns with different tool_use_ids do not mix', async ($, on) =
   expect(byId.r.subagentType).toBe('jev-orchestrator:t-read')
   expect(byId.g.model).toBe('sonnet')
   expect(byId.g.subagentType).toBe('jev-orchestrator:t-read-edit')
-  expect(w.tools.find((t) => t.tool_use_id === 'g')?.effort).toBe('low')
+  expect(await s.effortOf($, 'g')).toBe('low')
 })
 
-
-// Recursion guard
-
-// The kit loads a plugin once, so no inline plugin can carry this plugin's origin: the
-// predicate both hooks share is checked directly (spike H6 saw the origin at runtime).
+// The kit can't fake this plugin's origin, so the shared predicate is tested directly (spike H6).
 test('a spawn this plugin caused, or on its own profile, is its own', () => {
   expect(isOwnSpawn('jev-orchestrator', 'jev-orchestrator', 'general-purpose')).toBe(true)
   expect(isOwnSpawn('engine', 'jev-orchestrator', 'jev-orchestrator:t-read')).toBe(true)
@@ -317,11 +344,12 @@ test('a spawn this plugin caused, or on its own profile, is its own', () => {
 })
 
 test('a jev-orchestrator:* type does not call the JEV', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   // The call itself is refused beneath: agent.offer hides the profile outside a routed call.
   await callAgent($, agent('own', { subagent_type: 'jev-orchestrator:t-read' })).catch(() => {})
   expect(w.bodies).toHaveLength(0)
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'own')).toBe('high')
 })
 
 test('a repeated tool_use_id is routed once', async ($, on) => {
@@ -331,8 +359,6 @@ test('a repeated tool_use_id is routed once', async ($, on) => {
   expect(w.bodies).toHaveLength(1)
   expect(w.spawns.map((s) => s.model)).toEqual(['haiku', undefined])
 })
-
-// Concurrency
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
 
@@ -390,8 +416,6 @@ test('maxAgents leaves the spawns the plugin does not route alone', { options: {
   expect(w.spawns).toHaveLength(2)
 })
 
-// Decision log
-
 const settle = async () => { for (let i = 0; i < 20; i++) await tick() }
 
 test('one log line per routed spawn, and the status names the routing', async ($, on) => {
@@ -443,8 +467,6 @@ test('10 parallel spawns write 10 whole lines', async ($, on) => {
   expect(w.logLines().map((l) => l.tool_use_id).sort()).toEqual([...ids].sort())
 })
 
-// Savings status
-
 const usage = { input_tokens: 40_000, output_tokens: 2_000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
 const done = { durationMs: 1, isAborted: false, turnId: 't', reason: 'answer', answer: 'ok' } as const
 
@@ -462,6 +484,49 @@ test('a routed agent turn adds its usage, priced at its model against the parent
   await $.turn.complete({ ...done, agentId: 'a-s1', usage: { ...usage, model: 'claude-haiku-5-5' } })
   // haiku: 40k*0.1 + 2k*0.5 = $0.005 for the agent; the parent (haiku) costs the same
   expect(w.statuses.at(-1)).toBe('jev ON · haiku·low·t-read · 42k tok $0.005 · vs haiku/? ~$0.005 (0%) · total $0.005 (0%)')
+})
+
+test('a haiku request past 100k prompt tokens is costed at 5x', async ($, on) => {
+  const big = { input_tokens: 10_000, output_tokens: 2_000, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 1_000, model: 'claude-haiku-5-5' }
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: big }
+  })
+  const w = await world($, on)
+  await callAgent($, agent('big'))
+  for await (const _ of $.turn.step({ turnId: 't', index: 0, model: big.model, messageCount: 1, agentId: 'a-big' } as never));
+  await $.turn.complete({ ...done, agentId: 'a-big', usage: big })
+  expect(Math.round((w.state.get('savings')?.value as { cost: number }).cost * 1e6)).toBe(15125)
+})
+
+test('only the long haiku requests pay 5x, each once, and a woken agent does not pay them again', async ($, on) => {
+  const of = (input_tokens: number) => ({ input_tokens, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'claude-haiku-5-5' })
+  let request = of(0)
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: request }
+  })
+  const w = await world($, on)
+  await callAgent($, agent('mix'))
+  const turn = async (...inputs: number[]) => {
+    for (const input of inputs) {
+      request = of(input)
+      for await (const _ of $.turn.step({ turnId: 't', index: 0, model: request.model, messageCount: 1, agentId: 'a-mix' } as never));
+    }
+    await $.turn.complete({ ...done, agentId: 'a-mix', usage: of(inputs.reduce((a, b) => a + b)) })
+  }
+  await turn(10_000, 200_000, 200_000)
+  await turn(10_000)
+  expect(Math.round((w.state.get('savings')?.value as { cost: number }).cost * 1e6)).toBe(202_000)
+})
+
+test('on the desktop alone the text stays cleared after an agent and /jev-orc', async ($, on) => {
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('config.set', (_, e) => ({ value: e.value }))
+  const w = await world($, on)
+  await callAgent($, agent('d1'))
+  await $.turn.complete({ ...done, agentId: 'a-d1', usage: { ...usage, model: 'claude-haiku-5-5' } })
+  await $.command.run({ command: 'jev-orc', args: 'off' } as never)
+  // the setup, the route, the finished agent and the command
+  expect(w.statuses).toEqual([undefined, undefined, undefined, undefined])
 })
 
 test('showStatus false: no status line, the mode and the total still reach $.state', { options: { showStatus: false } }, async ($, on) => {
@@ -589,11 +654,51 @@ test('a resumed session adds to its history entry instead of replacing it', asyn
   expect(history[0].estimated).toBeGreaterThan(2)
 })
 
+test('agents finishing at the same instant both reach the total and the history', async ($, on) => {
+  const w = await world($, on, { slowStore: true })
+  await callAgent($, agent('q1'))
+  await callAgent($, agent('q2'))
+  await Promise.all(['a-q1', 'a-q2'].map((agentId) => $.turn.complete({ ...done, agentId, usage: { ...usage, model: 'claude-haiku-5-5' } })))
+  expect(w.store.get(TOTAL_KEY)).toMatchObject({ agents: 2, tokens: 84_000 })
+  expect((w.store.get(HISTORY_KEY) as HistoryEntry[])[0]).toMatchObject({ tokens: 84_000 })
+})
+
+test('a woken agent adds the cost of its later turns and is counted once', async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('w1'))
+  const end = () => $.turn.complete({ ...done, agentId: 'a-w1', usage: { ...usage, model: 'claude-haiku-5-5' } })
+  await end()
+  await end()
+  expect(w.state.get('savings')?.value).toMatchObject({ agents: 1, tokens: 84_000, cost: 0.01 })
+  expect(w.store.get(TOTAL_KEY)).toMatchObject({ agents: 1, tokens: 84_000 })
+  expect((w.store.get(HISTORY_KEY) as HistoryEntry[])[0]).toMatchObject({ tokens: 84_000 })
+})
+
 test('a turn without a routed agent changes nothing', async ($, on) => {
   const w = await world($, on)
   await $.turn.complete({ ...done, agentId: 'stranger', usage: { ...usage, model: 'claude-haiku-5-5' } })
   expect(w.state.has('savings')).toBe(false)
   expect(w.statuses.at(-1)).toBe('jev ON')
+})
+
+test('a route or an effort change with no finished agent writes no total', async ($, on) => {
+  const s = stepper(on)
+  const w = await world($, on)
+  await callAgent($, agent('n1'))
+  await s.step($, 't', 'claude-sonnet-5-5')
+  expect(w.statuses.at(-1)).toBe('jev ON · haiku·low·t-read — high')
+  expect(w.store.has(TOTAL_KEY)).toBe(false)
+})
+
+test('the JEV calls made before an agent finishes reach the total with it, once', async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('c1'))
+  await callAgent($, agent('c2'))
+  const end = (agentId: string) => $.turn.complete({ ...done, agentId, usage: { ...usage, model: 'claude-haiku-5-5' } })
+  await end('a-c1')
+  expect(w.store.get(TOTAL_KEY)).toMatchObject({ agents: 1, jevCalls: 2 })
+  await end('a-c2')
+  expect(w.store.get(TOTAL_KEY)).toMatchObject({ agents: 2, jevCalls: 2 })
 })
 
 // mainEffort: the test's turn.step hook stands for the API and records the effort each request asked.
@@ -604,10 +709,12 @@ function stepper(on: On) {
     efforts.push(e.effort)
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
   })
-  const step = async ($: Engine, turnId: string, model: string, agentId?: string) => {
-    for await (const _ of $.turn.step({ turnId, index: 0, model, effort: 'high', messageCount: 1, agentId } as never));
+  const step = async ($: Engine, turnId: string, model: string, agentId?: string, effort: string | null = 'high') => {
+    for await (const _ of $.turn.step({ turnId, index: 0, model, effort: effort ?? undefined, messageCount: 1, agentId } as never));
   }
-  return { efforts, step }
+  // What a request of the agent spawned for this call runs with; its own effort is 'high'.
+  const effortOf = async ($: Engine, id: string) => (await step($, 't', 'claude-sonnet-5-5', `a-${id}`), efforts.at(-1))
+  return { efforts, step, effortOf }
 }
 
 test('mainEffort is off by default: no JEV call, the prompt keeps its effort', async ($, on) => {
@@ -648,11 +755,22 @@ test("mainEffort: a subagent's start is no typed prompt, so JEV is not asked", {
 test('mainEffort: after a /clear the first prompt goes without the old answer', { options: { mainEffort: true } }, async ($, on) => {
   stepper(on)
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  const said = (role: string, text: string) => ({ role, text, toolUses: [] })
+  on('session.messages', () => ({ value: [said('assistant', 'old'), said('assistant', 'Should I fix them?'), said('assistant', ''), said('user', 'hm')] }) as never)
   const w = await world($, on)
   await $.turn.complete({ ...done, turnId: 'c1', answer: 'Found 4 issues. Should I fix them?' })
   await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
   await $.turn.start({ text: 'fix the test', turnId: 'c2' })
   expect(w.bodies[0].state.ultima_resposta_do_agente).toBeUndefined()
+})
+
+test('mainEffort: the first prompt after a reload reads the last answer from the transcript', { options: { mainEffort: true } }, async ($, on) => {
+  stepper(on)
+  const said = (role: string, text: string) => ({ role, text, toolUses: [] })
+  on('session.messages', () => ({ value: [said('assistant', 'old'), said('assistant', 'Should I fix them?'), said('assistant', ''), said('user', 'hm')] }) as never)
+  const w = await world($, on)
+  await $.turn.start({ text: 'yes', turnId: 'r1' })
+  expect(w.bodies[0].state.ultima_resposta_do_agente).toBe('Should I fix them?')
 })
 
 test('mainEffort: maxEffort bounds the pick', { options: { mainEffort: true, maxEffort: 'medium' } }, async ($, on) => {
@@ -683,6 +801,47 @@ test('mainEffort: without JEV the prompt keeps its effort', { options: { mainEff
   expect(w.files.get(`${HOME}/${LOG_PATH}`)).toContain('"error":"missing_key"')
 })
 
+for (const [name, env, outcome] of [['answered', undefined, 'main'], ['without a key', {}, 'skip']] as const) {
+  test(`mainEffort: at info the log holds no prompt text, ${name}`, { options: { mainEffort: true } }, async ($, on) => {
+    stepper(on)
+    const w = await world($, on, { env })
+    await $.turn.start({ text: 'my password is hunter2', turnId: 'p1' })
+    await settle()
+    expect(w.logLines()[0]).toMatchObject({ description: 'main prompt', outcome })
+    expect(w.files.get(`${HOME}/${LOG_PATH}`)).not.toContain('hunter2')
+  })
+}
+
+test('mainEffort: at debug the prompt text is in jev_request only, cut to 200', { options: { mainEffort: true, logLevel: 'debug' } }, async ($, on) => {
+  stepper(on)
+  const w = await world($, on)
+  const text = 'my password is hunter2'.padEnd(400, '.')
+  await $.turn.start({ text, turnId: 'p2' })
+  await settle()
+  expect(w.logLines()[0]).toMatchObject({ description: 'main prompt', jev_request: { tarefa: text.slice(0, 200) } })
+})
+
+for (const mark of ['<agent-message from="a-1">', '<task-notification>', '<cross-session-message from="s-2">', '<channel source="slack">', '<teammate-message>', ' <task-notification>']) {
+  test(`mainEffort: a turn opening with ${mark} does not ask JEV`, { options: { mainEffort: true } }, async ($, on) => {
+    const s = stepper(on)
+    const w = await world($, on)
+    await $.turn.start({ text: `${mark}\ndone`, turnId: 'h1' })
+    await s.step($, 'h1', 'claude-sonnet-5-5')
+    await settle()
+    expect(w.bodies).toHaveLength(0)
+    expect(s.efforts).toEqual(['high'])
+    expect(w.logLines()).toHaveLength(0)
+  })
+}
+
+test('mainEffort: other host tags, and a mark inside the text, still ask JEV', { options: { mainEffort: true } }, async ($, on) => {
+  stepper(on)
+  const w = await world($, on)
+  const texts = ['<system-reminder>x</system-reminder>\nfix it', '<command-message>commit</command-message>', '<bash-input>ls</bash-input>', 'why <task-notification>?']
+  for (const [i, text] of texts.entries()) await $.turn.start({ text, turnId: `u${i}` })
+  expect(w.bodies.map((b) => b.state.tarefa)).toEqual(texts)
+})
+
 test('maxEffort also caps the main prompt\'s own effort, without mainEffort', { options: { maxEffort: 'medium' } }, async ($, on) => {
   const s = stepper(on)
   const w = await world($, on)
@@ -706,30 +865,34 @@ const ENGINE = { plugin: 'engine', tier: 'core' } as const
 const OTHER = { plugin: 'feature-dev', tier: 'user' } as const
 
 test('builtin scope routes Claude Code\'s own agents and leaves a plugin\'s alone', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await $.agent.offer({ agent: 'Plan', description: 'Software architect agent', source: 'built-in', provider: ENGINE })
   await $.agent.offer({ agent: 'feature-dev:code-reviewer', description: 'Reviews code', source: 'plugin', provider: OTHER })
   await callAgent($, agent('p1', { subagent_type: 'Plan' }))
   await callAgent($, agent('p2', { subagent_type: 'feature-dev:code-reviewer' }))
   expect(w.bodies).toHaveLength(1)
-  expect(w.tools[0].effort).toBe('low')
-  expect(w.tools[1].effort).toBeUndefined()
+  expect(await s.effortOf($, 'p1')).toBe('low')
+  expect(await s.effortOf($, 'p2')).toBe('high')
 })
 
 test('builtin scope leaves a .claude/agents agent alone even under a built-in\'s name', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await $.agent.offer({ agent: 'Explore', description: 'my own explorer', source: 'projectSettings', provider: ENGINE })
   await callAgent($, agent('x1', { subagent_type: 'Explore' }))
   expect(w.bodies).toHaveLength(0)
-  expect(w.tools[0].effort).toBeUndefined()
+  expect(await s.effortOf($, 'x1')).toBe('high')
 })
 
 test('scope all routes a .claude/agents agent and a plugin agent too', { options: { agentScope: 'all' } }, async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await callAgent($, agent('c1', { subagent_type: 'go-code-reviewer' }))
   await callAgent($, agent('c2', { subagent_type: 'feature-dev:code-reviewer' }))
   expect(w.bodies).toHaveLength(2)
-  expect(w.tools.map((t) => t.effort)).toEqual(['low', 'low'])
+  expect(await s.effortOf($, 'c1')).toBe('low')
+  expect(await s.effortOf($, 'c2')).toBe('low')
 })
 
 test('JEV reads the host\'s listing line beside the agent name, cut to 120 characters', async ($, on) => {
@@ -754,10 +917,11 @@ test('JEV reads the description without the [jev] marker', async ($, on) => {
 })
 
 test('a routed Plan keeps its type and gets the model and the effort', async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await $.agent.offer({ agent: 'Plan', description: 'Software architect agent', source: 'built-in', provider: ENGINE })
   await callAgent($, agent('k1', { subagent_type: 'Plan' }))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 'k1')).toBe('low')
   expect(w.spawns[0].subagentType).toBe('Plan')
   expect(w.spawns[0].model).toBe('haiku')
 })
@@ -776,10 +940,100 @@ test('claude is generic: it still trades its type for a tool profile', async ($,
 })
 
 test('scope all: a .claude/agents agent named like a generic one keeps its type', { options: { agentScope: 'all' } }, async ($, on) => {
+  const s = stepper(on)
   const w = await world($, on)
   await $.agent.offer({ agent: 'Explore', description: 'my own explorer', source: 'projectSettings', provider: ENGINE })
   await callAgent($, agent('s1', { subagent_type: 'Explore' }))
-  expect(w.tools[0].effort).toBe('low')
+  expect(await s.effortOf($, 's1')).toBe('low')
   expect(w.spawns[0].subagentType).toBe('Explore')
   expect(w.spawns[0].model).toBe('haiku')
+})
+
+test('tool.call hands the host the call as it was made, marker included', async ($, on) => {
+  const w = await world($, on)
+  await callAgent($, agent('same', { description: '[jev] read file' }))
+  expect(w.tools[0]).toMatchObject({ description: '[jev] read file', prompt: 'read README', subagent_type: 'general-purpose' })
+  expect(w.tools[0].effort).toBeUndefined()
+  expect(w.spawns[0].description).toBe('read file')
+})
+
+// An agent that started while its spawn has not returned the id.
+const inFlight = async ($: Engine, on: On) => {
+  const s = stepper(on)
+  let release!: () => void
+  await world($, on, { hold: new Promise<void>((resolve) => (release = resolve)) })
+  const call = callAgent($, agent('t1'))
+  await settle()
+  const start = (agentId: string, text = 'read README') => $.turn.start({ text, turnId: 't', agentId } as never)
+  return { s, start, finish: async () => (release(), await call) }
+}
+
+test('every step of a routed agent runs at its effort, the first included', async ($, on) => {
+  const { s, start, finish } = await inFlight($, on)
+  await start('a-t1')
+  expect(await s.effortOf($, 't1')).toBe('low')
+  await finish()
+  await $.turn.complete({ ...done, agentId: 'a-t1' })
+  expect(await s.effortOf($, 't1')).toBe('low')
+  expect(await s.effortOf($, 'stranger')).toBe('high')
+})
+
+test('a claim by another agent is dropped once the spawn returns its id', async ($, on) => {
+  const { s, start, finish } = await inFlight($, on)
+  await start('a-other')
+  expect(await s.effortOf($, 'other')).toBe('low')
+  await finish()
+  expect(await s.effortOf($, 'other')).toBe('high')
+  expect(await s.effortOf($, 't1')).toBe('low')
+})
+
+test('an agent with another prompt does not take the effort of a spawn in flight', async ($, on) => {
+  const { s, start, finish } = await inFlight($, on)
+  await start('a-other', 'another task')
+  await start('a-t1')
+  expect(await s.effortOf($, 'other')).toBe('high')
+  expect(await s.effortOf($, 't1')).toBe('low')
+  await finish()
+})
+
+test('a routed agent woken with the same prompt does not take the effort of a new spawn', async ($, on) => {
+  const s = stepper(on)
+  const opts: World = {}
+  await world($, on, opts)
+  await callAgent($, agent('t1'))
+  let release!: () => void
+  opts.hold = new Promise<void>((resolve) => (release = resolve))
+  const call = callAgent($, agent('t2'))
+  await settle()
+  for (const agentId of ['a-t1', 'a-t2']) await $.turn.start({ text: 'read README', turnId: 't', agentId } as never)
+  expect(await s.effortOf($, 't2')).toBe('low')
+  release()
+  await call
+})
+
+test('a routed agent on a model without effort keeps none', async ($, on) => {
+  const s = stepper(on)
+  await world($, on)
+  await callAgent($, agent('t1'))
+  await s.step($, 't', 'claude-haiku-5-5', 'a-t1', null)
+  expect(s.efforts).toEqual([undefined])
+})
+
+test('the band redraws when an agent ends, the effort moves and the mode changes', async ($, on) => {
+  const s = stepper(on)
+  on('config.set', (_, e) => ({ value: e.value }))
+  const w = await world($, on, { kitState: true })
+  const ui = await $.ui.mount({ plugin: 'jev-orchestrator', surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 100, scroll: { offset: 0, bodyRows: 4 }, view: {} } })
+  const shows = async (text: RegExp) => {
+    await w.clock.advance(1000)
+    return (await ui.find({ type: 'Text', text })) !== undefined
+  }
+  expect(await shows(/^\$0\.005$/)).toBe(false)
+  await callAgent($, agent('b1'))
+  await $.turn.complete({ ...done, agentId: 'a-b1', usage: { ...usage, model: 'claude-haiku-5-5' } })
+  expect(await shows(/^\$0\.005$/)).toBe(true)
+  await s.step($, 't', 'claude-sonnet-5-5')
+  expect(await shows(/^high$/)).toBe(true)
+  await $.command.run({ command: 'jev-orc', args: 'off' } as never)
+  expect(await shows(/^jev OFF$/)).toBe(true)
 })

@@ -15,7 +15,6 @@ export const TOTAL_KEY = 'totalSavings'
 
 const PER_MTOK = 1_000_000
 
-// ponytail: haiku's higher rate above 100K prompt tokens is not modelled (usage arrives summed per turn); revisit if the host exposes per-request usage
 export const costOf = (usage: Usage, price: Price): number =>
   (usage.input_tokens * price.input +
     usage.output_tokens * price.output +
@@ -23,11 +22,13 @@ export const costOf = (usage: Usage, price: Price): number =>
     usage.cache_creation_input_tokens * price.cacheWrite) /
   PER_MTOK
 
+// A prompt (input + cache) past this pays price.longFactor on everything. Judged per request.
+export const isLongPrompt = (u: Usage): boolean => u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens > 100_000
+
 // "claude-opus-5-5" -> opus; anything else is unknown.
 export const familyOf = (modelId: string | undefined): PricedModel | undefined => PRICED_MODELS.find((model) => modelId?.includes(model))
 
-// A routed agent: its tokens at the routed model's price against the same tokens at the parent's.
-// ponytail: the counterfactual does not model how much the effort changes the token count; revisit by measuring tokens per effort level in decisions.jsonl and applying a per-level factor if the gap matters.
+// ponytail: the counterfactual ignores effort's effect on token count; add per-level factors from decisions.jsonl if the gap matters
 // A verifier is extra work the user would not have run: real cost only, no counterfactual.
 export function addAgent(
   savings: Savings,
@@ -37,14 +38,18 @@ export function addAgent(
   prices: Record<PricedModel, Price>,
   compare: CompareModel,
   isVerifier = false,
+  longRequests: readonly Usage[] = [],
+  isCounted = false,
 ): Savings {
   const reference = compare === 'auto' ? familyOf(parentModel) : compare
-  const counterfactual = isVerifier ? 0 : reference ? costOf(usage, prices[reference]) : null
+  // usage is the whole turn; its long requests pay the rest of the factor on top.
+  const costAt = (price: Price) => longRequests.reduce((sum, r) => sum + costOf(r, price) * ((price.longFactor ?? 1) - 1), costOf(usage, price))
+  const counterfactual = isVerifier ? 0 : reference ? costAt(prices[reference]) : null
   return {
     ...savings,
-    agents: savings.agents + 1,
+    agents: savings.agents + (isCounted ? 0 : 1),
     tokens: savings.tokens + usage.input_tokens + usage.output_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens,
-    cost: savings.cost + costOf(usage, prices[routed]),
+    cost: savings.cost + costAt(prices[routed]),
     estimated: savings.estimated === null || counterfactual === null ? null : savings.estimated + counterfactual,
     parent: isVerifier ? savings.parent : (reference ?? '?'),
   }
@@ -66,17 +71,12 @@ export function percentVs(real: number, estimated: number | null): string {
 // Font Awesome glyphs of the Nerd Fonts, as escapes: the source never carries the characters.
 const NERD = { power: '\uf011', route: '\uf0e7', tokens: '\uf1c0', cost: '\uf0d6', compare: '\uf0ec', total: '\uf1da', effort: '\uf2db' } as const
 
-// `userEffort`: the effort the main loop's last request asked for (the counterfactual's), `?` while unknown.
-// `total`: every session's savings, kept in $.store; shown from the first routed agent ever.
-// `promptEffort`: the effort the main loop's last request ran with; hidden while unknown.
-// `style`: plain is text with dots and a dash; nerd is icon segments split by a bar.
-// `compare`: auto names the session's model with its effort; a fixed model names itself only.
+// `userEffort`, `promptEffort`: what the main loop's last request asked for (the counterfactual) and ran with.
 export type StatusView = { userEffort?: string; total?: Savings; promptEffort?: string; style?: StatusStyle; compare?: CompareModel }
 
 export function formatStatus(savings: Savings, mode: Mode, view: StatusView = {}): string {
   const { userEffort = '?', total, promptEffort = '?', style = 'plain', compare = 'auto' } = view
   const nerd = style === 'nerd'
-  // [icon, text]: plain drops the icon and the segments are joined below.
   const parts: [keyof typeof NERD, string][] = [['power', mode === 'off' ? 'jev OFF' : 'jev ON']]
   if (mode !== 'off') {
     if (savings.route) parts.push(['route', savings.route])

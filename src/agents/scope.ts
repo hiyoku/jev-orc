@@ -3,12 +3,11 @@ export type Scope = (typeof SCOPES)[number]
 
 // The agents Claude Code ships; the fallback while agent.offer has not named a type's source yet.
 export const BUILTIN_AGENTS = ['general-purpose', 'Explore', 'Plan', 'claude', 'claude-code-guide', 'statusline-setup']
-// Generic agents: the plugin may swap them for one of its tool profiles. Any other agent keeps its
-// own type (prompt and tools) and gets only the model and the effort.
+// Only these may be swapped for a tool profile; others keep prompt and tools, getting model and effort.
 export const GENERIC_AGENTS = ['general-purpose', 'Explore', 'claude']
 export const HINT_MAX = 120
 
-// What agent.offer said of a type: where its definition came from (`built-in`, `plugin`, a settings source) and its listing line.
+// From agent.offer; source is `built-in`, `plugin` or a settings source.
 export type Offered = { source: string; description: string }
 
 // builtin: only Claude Code's own agents; all: those, the ones in .claude/agents and the plugins'.
@@ -17,7 +16,7 @@ export function intercepts(scope: Scope, type: string, offered: Offered | undefi
   return offered ? offered.source === 'built-in' : BUILTIN_AGENTS.includes(type)
 }
 
-// A user's agent that shadows a generic name keeps its own type: only a built-in, or a type the host has not offered yet, may be swapped.
+// A user's agent that shadows a generic name keeps its type; a type not offered yet may be swapped.
 export const swapsProfile = (type: string, offered: Offered | undefined) =>
   GENERIC_AGENTS.includes(type) && (!offered || offered.source === 'built-in')
 

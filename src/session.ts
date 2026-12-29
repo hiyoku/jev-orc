@@ -18,19 +18,30 @@ export type Session = {
   // plugin.json's version, read by the setup: $.plugin carries only the name and the root.
   version?: string
   loaded?: Promise<void>
+  // the footer's latest text, for a surface that joins or leaves
+  line?: string
 }
 
 export function createSession(config: Config, options: PluginOptions, warnings: readonly Warning[]): Session {
   return { config, options, warnings, registered: new Set(), text: { s: STRINGS.en } }
 }
 
-// The status view the hooks share; the user's effort is not seen here yet.
+// The user's effort is not seen here yet.
 export const statusView = (config: Config, total?: Savings) => ({ total, style: config.statusStyle, compare: config.compareModel })
 
-// session.start runs once per process, and a reload (an option change) runs register again without it:
-// the first hook of each load runs the setup, once.
+// A reload runs register again without session.start, so each load's first hook runs the setup.
 export function ready($: EngineInterface, session: Session): Promise<void> {
   return (session.loaded ??= setUp($, session))
+}
+
+// $.ui.status sends one text to every surface: cleared when only the band can show it. Unknown surfaces keep it.
+export async function showFooter($: EngineInterface, session: Session, line: string | undefined) {
+  session.line = line
+  let surfaces: readonly string[] = []
+  try {
+    surfaces = await $.session.surfaces()
+  } catch {}
+  $.ui.status(surfaces.length > 0 && !surfaces.includes('terminal') ? undefined : session.line)
 }
 
 async function setUp($: EngineInterface, session: Session): Promise<void> {
@@ -63,7 +74,7 @@ async function setUp($: EngineInterface, session: Session): Promise<void> {
       immediate: true,
     })
   } catch {} // the command is a convenience: the routing does not depend on it
-  // What the host kept across a module reload; the user's effort is not seen yet.
+  // What the host kept across a module reload.
   const value = await $.state.get({ plugin: 'jev-orchestrator', key: 'savings' } as const).then((held) => held?.value, () => undefined)
   const total = (await $.store.get(TOTAL_KEY).catch(() => undefined)) as Savings | undefined
   try {
@@ -80,5 +91,5 @@ async function setUp($: EngineInterface, session: Session): Promise<void> {
     await $.state.set({ plugin: 'jev-orchestrator', key: 'key' } as const, { source, env, endpoint: new URL(config.endpoint).host })
   } catch {} // no env, or an endpoint URL fails to parse: no key entry, mode and total stay
   // Off: clear a line an earlier load drew, which a reload leaves on screen.
-  $.ui.status(config.showStatus ? formatStatus(value ?? EMPTY_SAVINGS, config.mode, statusView(config, total)) : undefined)
+  await showFooter($, session, config.showStatus ? formatStatus(value ?? EMPTY_SAVINGS, config.mode, statusView(config, total)) : undefined)
 }

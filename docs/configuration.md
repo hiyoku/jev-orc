@@ -19,8 +19,8 @@ Adjust via `/config` (row `jev-orchestrator.<field>`) or `pluginConfigs["jev-orc
 | `multiModel` | boolean | `false` | | a second, stronger model reviews hard tasks JEV is unsure about (verifier) |
 | `maxAgents` | number | `0` | whole number, 0 or more | how many routed agents may run at the same time; `0`: no limit. Past it the spawn is refused and Claude is told to wait for one to finish. Only the agents the plugin routes count (see `mode` and `agentScope`), and a spawn made by a subagent counts but is never refused |
 | `compareModel` | string | `auto` | `auto`, `haiku`, `sonnet`, `opus`, `fable` | model the status line prices the routed tokens against; auto: the model of your session. Only the status line changes, not the routing |
-| `statusStyle` | string | `nerd` | `nerd`, `plain` | nerd: Nerd Font icons and `│` separators (needs a Nerd Font in the terminal); plain: text only, the previous format |
-| `showStatus` | boolean | `true` | | draw the JEV status line; off: no line, the mode and the savings stay in the plugin state (`$.state` keys `mode`, `total`, `key`) for another plugin to draw |
+| `statusStyle` | string | `nerd` | `nerd`, `plain` | terminal only. nerd: Nerd Font icons and `│` separators (needs a Nerd Font in the terminal); plain: text only, the previous format |
+| `showStatus` | boolean | `true` | | draw the JEV status: the status line in the terminal, a band above the prompt elsewhere; off: neither, the mode and the savings stay in the plugin state (`$.state` keys `mode`, `total`, `key`, `effort`) for another plugin to draw |
 | `typesafeApiKey` | string (sensitive) | — | | JEV key (TypeSafe, or OpenRouter with the OpenRouter endpoint), stored in the Keychain and set in `/plugin` → Installed → jev-orchestrator → Configure options; precedence: `typesafeApiKey` → `TYPESAFE_API_KEY` → `JEV_API_KEY`; empty or whitespace-only counts as missing |
 | `jevEndpoint` | string | `https://api.typesafe.ai/v1/systemone` | https URL | System One API; for OpenRouter, `https://openrouter.ai/api/v1/systemone` with an OpenRouter key in `typesafeApiKey`; anything not https reverts to the default |
 | `logLevel` | string | `info` | `off`, `info`, `debug` | decision log level |
@@ -34,7 +34,7 @@ No longer options; changed in `src/config.ts` if ever needed.
 | JEV timeout | 5000 ms for each attempt |
 | JEV retries | 3, after a timeout, a network failure, or HTTP 408, 429 and 5xx; pauses of 0.5, 1 and 2 s, or what `Retry-After` asks, up to 8 s in all. Then the fallback, after about 24 s at worst |
 | Fallback when JEV fails | `sonnet` · `medium` · every tool group, capped by `maxModel`/`maxEffort` |
-| Prices (US$/MTok, input/output/cache read/cache write) | haiku 0.1/0.5/0.01/0.125 · sonnet 2/10/0.2/2.5 · opus 4/20/0.2/5 |
+| Prices (US$/MTok, input/output/cache read/cache write) | haiku 0.1/0.5/0.01/0.125 (5x on a request with more than 100k prompt tokens, cache included) · sonnet 2/10/0.1/2.5 · opus 4/20/0.2/5 · fable 8/40/0.2/10 |
 
 ## How the maximums apply
 

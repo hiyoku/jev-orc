@@ -23,9 +23,8 @@ const parsed = {
   deliberation: { score: 0, confidence: 1, probabilities: [1, 0, 0, 0, 0] },
 }
 
-// Plain fake `$`: the host refuses `$.env/http/clock` calls from modules that the plugin's
-// hooks don't import (it scans for them), so askJev is tested through a structural fake.
-// Its clock moves only by the pauses slept and by `late()`, a request that ran into its timeout.
+// Fake `$`: the host refuses `$.env/http/clock` calls from modules the plugin's hooks don't import.
+// Its clock moves only by the pauses slept and by `late()`, a request that timed out.
 function setup(env: Record<string, string>, res: () => Promise<unknown> | unknown, cfg = config, onPause?: () => void) {
   const calls: { url: string; init?: { headers?: Record<string, string>; body?: string; method?: string } }[] = []
   const pauses: number[] = []

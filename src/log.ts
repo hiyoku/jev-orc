@@ -6,7 +6,7 @@ import type { JevState } from './jev/state'
 
 // Under HOME: no data directory in the plugin API, and $.store is a key-value JSON, not a file to tail.
 export const LOG_PATH = '.claude/jev-orchestrator/decisions.jsonl'
-// ponytail: rewrite cost grows with the file; past this the file moves to `.1` (one generation kept)
+// Bounds the cost of each rewrite: past this the file moves to `.1` (one generation kept).
 export const ROTATE_CHARS = 1024 * 1024
 const DEBUG_TASK_CHARS = 200
 
@@ -34,8 +34,7 @@ export type LogEntry = {
 
 const round = (n: number) => Math.round(n * 100) / 100
 
-// The JEV's raw numbers, flat: a score question gives its score, `<name>_confidence` and the chance
-// of each level as `<name>_p<level>`.
+// Flat: each score question gives its score, `<name>_confidence` and `<name>_p<level>`.
 export const jevNumbers = (answers: JevAnswers): Record<string, number> =>
   Object.fromEntries(
     Object.entries(answers).flatMap(([name, a]) =>
@@ -59,15 +58,13 @@ export function fromJevNumbers(numbers: Record<string, number>): JevAnswers | un
   return out as JevAnswers
 }
 
-// At debug, what JEV read, each long text cut to DEBUG_TASK_CHARS.
 const shortened = ({ ultima_resposta_do_agente: reply, ...request }: JevState): JevState => ({
   ...request,
   tarefa: request.tarefa.slice(0, DEBUG_TASK_CHARS),
   ...(reply ? { ultima_resposta_do_agente: reply.slice(0, DEBUG_TASK_CHARS) } : {}),
 })
 
-// No $ API appends, so a write reads the file and writes it back whole. One queue per module keeps
-// parallel spawns from interleaving or losing lines.
+// No $ API appends: each write rewrites the file; one queue keeps parallel spawns from losing lines.
 // ponytail: two sessions writing at once can still lose a line; a file per session if that matters
 let queue: Promise<void> = Promise.resolve()
 

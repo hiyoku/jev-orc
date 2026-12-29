@@ -40,8 +40,7 @@ test('edits_files 0.35 already writes', () => {
   expect([d.profile, d.toolGroups]).toEqual(['general', ['read', 'edit']])
 })
 
-// route.py expected effort "medium" (only low/medium existed); deliberation level 4 is "max",
-// projected to maxEffort (xhigh by default).
+// route.py said "medium"; deliberation level 4 is "max", capped at maxEffort (xhigh by default).
 test('opus does not go higher; shell and docs groups', () => {
   const d = routed(decide(answers(OPEN, 4, { runs_shell: 0.9, library_docs: 0.6 }), cfg()))
   expect([d.models, d.effort, d.profile]).toEqual([['opus'], 'xhigh', 'explore'])
@@ -78,8 +77,6 @@ test('the model reason names the chances it came from', () => {
   expect(routed(decide(answers(OPEN, 0), cfg())).reasons).toContain('model opus: complexity p0 0.00, p3 0.90')
 })
 
-// --- maximums ---
-
 test('maxModel caps the tier', () => {
   expect(routed(decide(answers(OPEN, 0), cfg({ maxModel: 'haiku' }))).models).toEqual(['haiku'])
   expect(routed(decide(answers(OPEN, 0), cfg({ maxModel: 'sonnet' }))).models).toEqual(['sonnet'])
@@ -98,8 +95,6 @@ test('effort is independent of the model', () => {
   expect([sonnet.models, opus.models]).toEqual([['sonnet'], ['opus']])
   expect([sonnet.effort, opus.effort]).toEqual(['high', 'high'])
 })
-
-// --- profile ---
 
 test('a writing task goes to general, a read-only one to explore', () => {
   expect(routed(decide(answers(MECHANICAL, 0, { edits_files: 0.9 }), cfg())).profile).toBe('general')
@@ -121,8 +116,6 @@ test('the run skill\'s planner and reviewer never get edit tools; implementer an
     expect(decide(writes, cfg(), description).toolGroups).toEqual(['read', 'edit', 'shell'])
   }
 })
-
-// --- deliberation ---
 
 test('deliberation has one level per effort', () => {
   expect(questions.deliberation.criteria).toHaveLength(EFFORTS.length)

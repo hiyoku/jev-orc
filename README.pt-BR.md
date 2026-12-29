@@ -71,13 +71,15 @@ flowchart LR
   B -- nao --> Z["passa intocado"]
   B -- sim --> C["JEV decide"]
   C -- falhou --> F["fallback<br/>(sonnet · medium)"]
-  C --> D["tool.call aplica o effort"]
+  C --> D["tool.call repassa a chamada sem mudança"]
   F --> D
   D --> E["agent.spawn aplica<br/>model + perfil de tools"]
+  E --> G["turn.step aplica o effort<br/>em todo passo"]
 ```
 
-- `tool.call` (Agent) consulta o JEV e aplica o effort.
-- `agent.spawn`, correlacionado por `tool_use_id`, aplica o modelo e o perfil de tools.
+- `tool.call` (Agent) consulta o JEV e repassa a chamada sem mudança, porque o modo automático recusa uma chamada mudada depois da revisão.
+- `agent.spawn`, correlacionado por `tool_use_id`, aplica o modelo e o perfil de tools, e mostra a tarefa sem `[jev]`. O modo automático não vê essa troca; um agente `Explore`, que só lê, nunca recebe as tools de edição.
+- `turn.step` aplica o effort em todo passo daquele agente, pelo `agentId`. Depois de um reload do plugin (mudança de opção), os agentes já em execução voltam ao próprio effort.
 - Um spawn roteado com a descrição `[jev] NN planner: ...` ou `[jev] NN reviewer: ...` recebe um perfil
   sem as tools de edição (Edit, Write, NotebookEdit), seja qual for a resposta do JEV e também no
   fallback. O revisor sempre recebe o shell, e `[jev] NN implementer: ...` sempre recebe edição e shell. Isso não é um sandbox: um perfil com shell ainda consegue escrever arquivos.
@@ -141,6 +143,15 @@ acima dele o disparo é recusado, e o Claude espera um terminar antes de tentar 
 
 ## Status line
 
+Fora do terminal (no app desktop), o status é uma faixa de uma linha acima do campo de mensagem, nas
+cores do tema e sem ícones Nerd Font: modo (`jev ON`/`jev OFF`), última rota, tokens e custo,
+comparação (`-74% vs opus`: verde quando economiza, cor de aviso quando custa mais), total de todas as
+sessões e o effort do seu prompt. Parte sem dado não aparece; em janela estreita some primeiro o
+total, depois a rota. Sem terminal conectado, o texto da status line é limpo. `showStatus: false`
+esconde os dois.
+
+O resto desta seção descreve a linha do terminal; `statusStyle` só vale nele.
+
 Por padrão (`statusStyle: nerd`) cada parte ganha um ícone Nerd Font e as partes são separadas por
 `│`: ligado, rota, tokens, custo, comparação, total e effort. Exige uma Nerd Font no terminal; sem ela
 os ícones aparecem como quadrados. `statusStyle: plain` é texto puro, sem ícones, e é o que os
@@ -185,8 +196,8 @@ As mensagens do plugin (toasts, respostas do `/jev-orc` e palavras da status lin
 |---|---|
 | `ts` | ISO 8601 |
 | `tool_use_id` | id da chamada de Agent |
-| `description` | descrição, sem o marcador `[jev]` |
-| `outcome` | `routed`, `fallback`, `skip` ou `verifier` |
+| `description` | descrição, sem o marcador `[jev]`; `main prompt` nas linhas dos seus próprios prompts (`mainEffort`) |
+| `outcome` | `routed`, `fallback`, `skip`, `verifier` ou `main` |
 | `models` | modelos (o segundo é o verificador, se houver) |
 | `effort`, `profile` | decisão aplicada |
 | `reasons` | por que cada escolha foi feita |
@@ -221,7 +232,7 @@ digitado passa antes pelo JEV e o effort vira o que o JEV escolheu (deliberation
 `maxEffort`. Como nos subagentes, é a mediana das chances que o JEV dá a cada nível, não a média. O JEV também lê a última resposta do agente, para julgar uma continuação curta ("sim", "explica melhor") pelo que ela retoma. O modelo nunca muda: trocá-lo no meio da conversa jogaria
 fora o cache do prompt. Custa uma chamada ao JEV antes de cada prompt, e até cerca de
 24 s de espera quando o JEV não responde (com as novas tentativas). A status line mostra `prompt·<effort>` e o log uma entrada com `"outcome":"main"`; sem o
-JEV, o prompt fica com o seu effort.
+JEV, o prompt fica com o seu effort. Um turno que começa com mensagem de outro agente, sessão, canal ou colega de equipe, ou com aviso de tarefa em segundo plano (`<agent-message`, `<cross-session-message`, `<channel`, `<teammate-message`, `<task-notification`), não foi digitado por ninguém: o JEV não é consultado, o turno mantém o seu effort e o log não ganha linha.
 
 ## Privacidade
 

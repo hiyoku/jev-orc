@@ -71,13 +71,15 @@ flowchart LR
   B -- no --> Z["passes untouched"]
   B -- yes --> C["JEV decides"]
   C -- failed --> F["fallback<br/>(sonnet · medium)"]
-  C --> D["tool.call applies the effort"]
+  C --> D["tool.call passes the call on unchanged"]
   F --> D
   D --> E["agent.spawn applies<br/>model + tool profile"]
+  E --> G["turn.step applies the effort<br/>on every step"]
 ```
 
-- `tool.call` (Agent) queries JEV and applies the effort.
-- `agent.spawn`, correlated by `tool_use_id`, applies the model and the tool profile.
+- `tool.call` (Agent) queries JEV and passes the call on unchanged, since auto mode refuses a call changed after its review.
+- `agent.spawn`, correlated by `tool_use_id`, applies the model and the tool profile, and shows the task without `[jev]`. Auto mode does not see this change; an `Explore` agent, read-only, never gets the edit tools.
+- `turn.step` applies the effort to every step of that agent, by `agentId`. After a plugin reload (an option change), agents already running go back to their own effort.
 - A routed spawn described as `[jev] NN planner: ...` or `[jev] NN reviewer: ...` gets a profile without
   the edit tools (Edit, Write, NotebookEdit), whatever JEV answers and also on the fallback. The
   reviewer always gets shell, and `[jev] NN implementer: ...` always gets edit and shell. This is not a sandbox: a profile with shell can still write files.
@@ -140,6 +142,15 @@ is refused, and Claude waits for one to finish before trying again.
 
 ## Status line
 
+Outside the terminal (the desktop app), the status is a one-line band above the prompt, in the
+theme's colors and without Nerd Font icons: mode (`jev ON`/`jev OFF`), last route, tokens and cost,
+comparison (`-74% vs opus`: green when it saves, warning color when it costs more), total of all
+sessions, and your prompt's effort. A part with no data is hidden; in a narrow window the total goes
+first, then the route. With no terminal attached, the status line text is cleared. `showStatus: false`
+hides both.
+
+The rest of this section describes the terminal line; `statusStyle` applies only there.
+
 By default (`statusStyle: nerd`) each part gets a Nerd Font icon and the parts are split by `│`:
 power, route, tokens, cost, comparison, total, and effort. It needs a Nerd Font in the terminal;
 without one the icons show as squares. `statusStyle: plain` is plain text with no icons, and is what
@@ -184,8 +195,8 @@ Plugin messages (toasts, `/jev-orc` replies, and status line words) follow the C
 |---|---|
 | `ts` | ISO 8601 |
 | `tool_use_id` | id of the Agent call |
-| `description` | description, without the `[jev]` marker |
-| `outcome` | `routed`, `fallback`, `skip`, or `verifier` |
+| `description` | description, without the `[jev]` marker; `main prompt` on the lines of your own prompts (`mainEffort`) |
+| `outcome` | `routed`, `fallback`, `skip`, `verifier`, or `main` |
 | `models` | models (the second is the verifier, if any) |
 | `effort`, `profile` | applied decision |
 | `reasons` | why each choice was made |
@@ -219,7 +230,7 @@ run on the session model with your effort. When on (and `mode=auto`), each typed
 JEV first and its effort becomes the one JEV picked (deliberation), capped by `maxEffort`. As for the subagents, that is the median of the chances JEV gives each level, not their average. JEV also reads the agent's last reply, so a short follow-up ("yes", "explain more") is judged by what it picks up. The model never changes: switching it mid-conversation would throw away the
 prompt cache. It costs one JEV call before each prompt, and up to about 24 s of wait when JEV does not answer (retries included). The
 status line shows `prompt·<effort>` and the log an entry with `"outcome":"main"`; without JEV the
-prompt keeps your effort.
+prompt keeps your effort. A turn that opens with a message from another agent, session, channel or teammate, or with a background task notice (`<agent-message`, `<cross-session-message`, `<channel`, `<teammate-message`, `<task-notification`), was typed by no one: JEV is not asked, the turn keeps your effort and the log gets no line.
 
 ## Privacy
 

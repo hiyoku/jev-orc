@@ -20,7 +20,7 @@ test('past the cap the oldest session is dropped', () => {
 
 test('the list shows the newest first, with the saving against the parent', () => {
   const history = [...recordSession([], 'old', 0, savings), { session: 'new', at: Date.UTC(2026, 9, 29, 14, 2), tokens: 900, cost: 0.01, estimated: null, parent: '?' }]
-  expect(formatHistory(history)).toEqual(['2026-10-29 14:02 · 900 tok $0.01', '1970-01-01 00:00 · 43k tok $0.12 · vs opus ~$0.45 (-73%)'])
+  expect(formatHistory(history)).toEqual(['2026-10-29 14:02 UTC · 900 tok $0.01', '1970-01-01 00:00 UTC · 43k tok $0.12 · vs opus ~$0.45 (-73%)'])
 })
 
 test('the list stops at the sessions shown', () => {

@@ -1,17 +1,33 @@
 name: release
 
-# Every push to main (a merged PR) releases the version in .claude-plugin/plugin.json:
-# tag v<version> plus a GitHub release with generated notes. A version already released is skipped.
+# PRs to main and pushes to main run the plugin tests.
+# A push to main (a merged PR) then releases the version in .claude-plugin/plugin.json, if the tests
+# pass: tag v<version> plus a GitHub release with generated notes. A version already released is skipped.
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  test:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358
+      - run: claude plugin test .
+
+  release:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

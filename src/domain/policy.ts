@@ -10,16 +10,18 @@ export type Decision = {
   reasons: string[]
 }
 
-// ponytail: cortes não calibrados; recalibrar com ≥200 linhas de decisions.jsonl (distribuição de complexity_p0 e complexity_p3 por modelo escolhido)
+// ponytail: HAIKU_FROM and OPUS_FROM are uncalibrated; revisit with ≥200 lines of known outcome
 // Chance of the mechanical complexity level (0) from which haiku is enough.
 const HAIKU_FROM = 0.6
 // Chance of the open-design complexity level (3) from which the task goes to opus.
 const OPUS_FROM = 0.4
 const WEB_RESEARCH_FLOOR = 0.5
-// ponytail: corte não calibrado — opus com a chance do nível 3 abaixo deste valor ainda está em dúvida, e um verificador revisa; recalibrar pela distribuição de complexity_p3 nas decisões opus de decisions.jsonl (≥200 linhas)
+// An opus task whose level-3 chance stays below this is still in doubt: a verifier reviews it.
+// ponytail: VERIFY_BELOW is uncalibrated; revisit with ≥200 lines of known outcome
 const VERIFY_BELOW = 0.7
 
-// ponytail: cortes não calibrados; faltar uma tool custa um agent perdido, sobrar uma custa quase nada → shell/edit mais baixos; recalibrar com o replay (docs/dev/known-limits.md)
+// A missing tool loses an agent, a spare one costs almost nothing: edit and shell are lower.
+// ponytail: GROUP_THRESHOLDS are uncalibrated; revisit with ≥200 lines of known outcome
 const GROUP_THRESHOLDS = { edit: 0.3, shell: 0.3, web: 0.5, docs: 0.5, browser: 0.5 } as const satisfies Record<
   Exclude<ToolGroup, 'read'>,
   number
@@ -33,17 +35,16 @@ const GROUP_QUESTIONS = [
   ['browser', 'browser'],
 ] as const
 
-// The run skill's roles that must not edit, whatever JEV says: `[jev] NN planner: ...`, `[jev] NN reviewer: ...`.
-// Matched without the marker: the hook and the log both hold the description after removing it.
+// The run skill's `NN planner:` and `NN reviewer:` never edit; matched after the [jev] marker is removed.
 const NO_EDIT_ROLE = /^\d+\s+(planner|reviewer):/i
-export const mayEdit = (description: string) => !NO_EDIT_ROLE.test(description)
-// The groups a role cannot work without: the implementer edits and verifies, the reviewer reads the diff and runs the tests.
+// Nor does Explore: it is read-only, and auto mode reviewed the call as such.
+export const mayEdit = (description: string, type = '') => type !== 'Explore' && !NO_EDIT_ROLE.test(description)
+// The implementer edits and verifies; the reviewer reads the diff and runs the tests.
 const ALWAYS: Partial<Record<ToolGroup, RegExp>> = { edit: /^\d+\s+implementer:/i, shell: /^\d+\s+(implementer|reviewer):/i }
 
-export function decide(answers: JevAnswers, config: Config, description = ''): Decision {
-  const toolGroups = groupsOf(answers, description)
+export function decide(answers: JevAnswers, config: Config, description = '', type = ''): Decision {
+  const toolGroups = groupsOf(answers, description, type)
   const writes = toolGroups.includes('edit')
-  // A writing task never goes to explore.
   const profile: Profile = writes ? 'general' : 'explore'
   const model = projectModel(desiredTier(answers), config)
   const wanted = desiredEffort(answers)
@@ -61,16 +62,15 @@ export function decide(answers: JevAnswers, config: Config, description = ''): D
   return { models: verifier ? [model, verifier] : [model], effort, toolGroups, profile, reasons }
 }
 
-function groupsOf(answers: JevAnswers, description: string): ToolGroup[] {
+function groupsOf(answers: JevAnswers, description: string, type: string): ToolGroup[] {
   const groups = GROUP_QUESTIONS.filter(([question, group]) => {
-    if (ALWAYS[group]?.test(description)) return true
-    return answers[question].noul >= GROUP_THRESHOLDS[group] && (group !== 'edit' || mayEdit(description))
+    if (group === 'edit' && !mayEdit(description, type)) return false
+    return ALWAYS[group]?.test(description) || answers[question].noul >= GROUP_THRESHOLDS[group]
   }).map(([, group]) => group)
   return ['read', ...groups]
 }
 
-// By the chance of the open level first, then of the mechanical one: the average score hides a split
-// between them.
+// Not the average score, which hides a split between the open and mechanical levels.
 function desiredTier({ complexity, web_research }: JevAnswers): number {
   const [mechanical, , , open] = complexity.probabilities
   let tier = open >= OPUS_FROM ? 2 : mechanical >= HAIKU_FROM ? 0 : 1
@@ -78,10 +78,8 @@ function desiredTier({ complexity, web_research }: JevAnswers): number {
   return tier
 }
 
-// The wanted tier, capped at maxModel.
 const projectModel = (tier: number, config: Config): Model => MODELS[Math.min(tier, MODELS.indexOf(config.maxModel))]
 
-// The strongest enabled model other than the primary, only when the open level is likely but unsettled.
 function verifierFor(primary: Model, { complexity }: JevAnswers, config: Config): Model | undefined {
   const open = complexity.probabilities[3]
   const justified = config.multiModel && open >= OPUS_FROM && open < VERIFY_BELOW
@@ -89,8 +87,7 @@ function verifierFor(primary: Model, { complexity }: JevAnswers, config: Config)
   return MODELS.slice(0, MODELS.indexOf(config.maxModel) + 1).filter((model) => model !== primary).pop()
 }
 
-// The median deliberation level, where the chances add up to half: level 0 is low, level 4 is max.
-// The average score can land between two peaks, on a level JEV finds unlikely.
+// The median level, not the average, which can land on an unlikely level between two peaks.
 export function desiredEffort({ deliberation: { probabilities } }: JevAnswers): Effort {
   const half = probabilities.reduce((sum, p) => sum + p, 0) / 2
   let sum = 0

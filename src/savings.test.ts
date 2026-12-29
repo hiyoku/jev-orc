@@ -1,13 +1,13 @@
 import { expect, test } from 'claude-code/testing'
 import { PRICES as prices } from './config'
-import { abbreviateTokens, addAgent, costOf, EMPTY_SAVINGS, familyOf, formatStatus, usd } from './savings'
+import { abbreviateTokens, addAgent, costOf, EMPTY_SAVINGS, familyOf, formatStatus, isLongPrompt, usd } from './savings'
 
 const near = (n: number) => Math.round(n * 1e6) / 1e6
 const MILLION = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 1e6 }
 
 test('cost per model prices all four token kinds', () => {
   expect(near(costOf(MILLION, prices.haiku))).toBe(near(0.1 + 0.5 + 0.01 + 0.125))
-  expect(near(costOf(MILLION, prices.sonnet))).toBe(near(2 + 10 + 0.2 + 2.5))
+  expect(near(costOf(MILLION, prices.sonnet))).toBe(near(2 + 10 + 0.1 + 2.5))
   expect(near(costOf(MILLION, prices.opus))).toBe(near(4 + 20 + 0.2 + 5))
 })
 
@@ -107,7 +107,7 @@ test('abbreviations and rounding', () => {
 
 test('fable is priced and recognised', () => {
   expect(familyOf('claude-fable-5-1')).toBe('fable')
-  expect(near(costOf(MILLION, prices.fable))).toBe(near(10 + 50 + 0.25 + 12.5))
+  expect(near(costOf(MILLION, prices.fable))).toBe(near(8 + 40 + 0.2 + 10))
 })
 
 test('a fixed compare model ignores the parent model', () => {
@@ -123,4 +123,13 @@ test('a verifier has no counterfactual under a fixed compare model either', () =
   const s = addAgent(EMPTY_SAVINGS, MILLION, 'sonnet', undefined, prices, 'fable', true)
   expect(s.estimated).toBe(0)
   expect(s.parent).toBe('?')
+})
+
+test('long haiku requests cost 5x, on the routed and the compared side', () => {
+  const long = { input_tokens: 10_000, output_tokens: 2_000, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 1_000 }
+  const s = addAgent(EMPTY_SAVINGS, long, 'haiku', 'claude-haiku-5-5', prices, 'auto', false, [long])
+  expect(near(s.cost)).toBe(near(0.015125))
+  expect(near(s.estimated!)).toBe(near(0.015125))
+  expect(isLongPrompt(long)).toBe(true)
+  expect(isLongPrompt({ ...long, cache_creation_input_tokens: 0 })).toBe(false)
 })

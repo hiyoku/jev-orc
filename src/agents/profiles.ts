@@ -31,9 +31,9 @@ export function buildProfiles(): AgentSpec[] {
 
 export const profileFor = (decision: Decision): string => `${PLUGIN}:${nameOf(decision.toolGroups)}`
 
-// Every group, minus edit for a role that must not edit.
-export const fallbackProfileFor = (description: string): string =>
-  mayEdit(description) ? FALLBACK_PROFILE : `${PLUGIN}:${nameOf(TOOL_GROUPS.filter((group) => group !== 'edit'))}`
+// Every group, minus edit for a role or type that must not edit.
+export const fallbackProfileFor = (description: string, type: string): string =>
+  mayEdit(description, type) ? FALLBACK_PROFILE : `${PLUGIN}:${nameOf(TOOL_GROUPS.filter((group) => group !== 'edit'))}`
 
 function combinations(): ToolGroup[][] {
   return OPTIONAL_GROUPS.reduce<ToolGroup[][]>(

@@ -52,27 +52,23 @@ export type Config = {
 }
 
 // US$ per MTok.
-export type Price = { input: number; output: number; cacheRead: number; cacheWrite: number }
+export type Price = { input: number; output: number; cacheRead: number; cacheWrite: number; longFactor?: number }
 
 export type LoadedConfig = { config: Config; warnings: Warning[] }
 
-// Fixed internals: once options, now the values almost nobody changed.
 // One JEV attempt. The host cancels the request, so the wait costs the hook's budget nothing.
 export const JEV_TIMEOUT_MS = 5000
-// After the first attempt. The pauses between them follow the TypeSafe SDK: 500 ms, doubled each time.
+// Retries after the first attempt; the pauses follow the TypeSafe SDK.
 export const JEV_RETRIES = 3
 export const JEV_BACKOFF_MS = 500
 // The pauses are paid from the hook's budget: no retry starts past this many ms of them.
 export const JEV_MAX_PAUSE_MS = 8000
-// ponytail: list prices; an option again if someone has negotiated prices
-// Anthropic's published prices for the current family (-5-5), US$ per MTok; cache write is the
-// 5-minute TTL (1.25x input) and haiku's cache read is the documented 0.1x of its input.
-// fable: claude-api skill (2026-10); its cacheWrite is derived (1.25x input), not listed there.
+// US$ per MTok, platform.claude.com/docs/en/about-claude/pricing (2026-12-28); cacheWrite is the 5-minute TTL one.
 export const PRICES: Record<PricedModel, Price> = {
-  haiku: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-  sonnet: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  haiku: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, longFactor: 5 },
+  sonnet: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   opus: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-  fable: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
+  fable: { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
 }
 const FALLBACK = { model: 'sonnet', effort: 'medium', agent: 'general-purpose' } as const
 
@@ -91,7 +87,6 @@ const DEFAULTS = {
   agentScope: 'builtin',
 } as const
 
-// The lower of two values on an ordered scale.
 const atMost = <T>(scale: readonly T[], value: T, max: T): T => scale[Math.min(scale.indexOf(value), scale.indexOf(max))]
 
 export function loadConfig(options: PluginOptions): LoadedConfig {
